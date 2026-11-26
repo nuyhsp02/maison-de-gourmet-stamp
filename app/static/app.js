@@ -102,6 +102,8 @@
   }
   const phoneInput = $('identity-phone');
   const identityForm = $('identity-form');
+  const consentRequired = identityForm.dataset.confirmation === 'consent';
+  const registrationPolicy = $('registration-policy');
   window.MaisonPhone.bind(phoneInput);
   function renderIdentity() {
     const closed = identityForm.dataset.registration === 'closed';
@@ -125,6 +127,7 @@
     $('identity-qr').hidden = !pendingId;
     if (pendingId) $('identity-qr').textContent = product(pendingId).name + ' QR을 확인했어요. 스탬프판을 연 다음 적립해 주세요.';
     $('registration-notice').hidden = findingCard;
+    if (registrationPolicy) registrationPolicy.hidden = findingCard;
     $('identity-name').readOnly = busy;
     $('identity-phone').readOnly = busy;
     $('notice-acknowledged').disabled = busy || findingCard;
@@ -335,7 +338,7 @@
     if (findingCard) return submitIdentity('/api/find', details);
     if (!isActive()) return;
     if (!$('notice-acknowledged').checked) {
-      $('identity-error').textContent = '개인정보 수집·이용 안내를 확인해 주세요.';
+      $('identity-error').textContent = consentRequired ? '등록하려면 개인정보 수집·이용에 동의해 주세요.' : '개인정보 수집·이용 안내를 확인해 주세요.';
       return;
     }
     $('identity-error').textContent = '';
@@ -361,7 +364,8 @@
       $('identity-name').focus();
       return;
     }
-    return submitIdentity('/api/register', { name, phone, notice_acknowledged: true, notice_version: identityForm.dataset.noticeVersion });
+    const confirmationField = consentRequired ? 'collection_consent' : 'notice_acknowledged';
+    return submitIdentity('/api/register', { name, phone, [confirmationField]: true, notice_version: identityForm.dataset.noticeVersion });
   });
 
   async function collectPending() {

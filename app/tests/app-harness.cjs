@@ -49,6 +49,7 @@ async function openApp(options = {}) {
     return elements.get(id);
   };
   element('identity-form').dataset.noticeVersion = options.production ? 'prod-fixture-v1' : 'synthetic-contact-v1';
+  element('identity-form').dataset.confirmation = options.confirmation || 'acknowledgement';
   if (options.production) element('identity-form').dataset.registration = options.registration || 'production';
   else element('switch-confirm').hidden = true;
   const documentEvents = {}, windowEvents = {}, timers = new Map();

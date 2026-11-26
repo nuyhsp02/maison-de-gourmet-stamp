@@ -30,6 +30,9 @@ import staff_admin
 DATABASE_NAME = "prod.sqlite"
 DEMO_STATE = Path("/var/lib/maison-demo")
 KST = timezone(timedelta(hours=9))
+ORIGINAL_START = datetime(2026, 12, 1, tzinfo=KST)
+EARLY_OPENING_DAY = datetime(2026, 11, 27, tzinfo=KST).date()
+COLLECTION_END = datetime(2027, 2, 1, tzinfo=KST)
 
 
 class ProdError(ValueError):
@@ -85,13 +88,16 @@ def validate_origin(origin):
 
 def load_prod_event(config):
     config = canonical(config)
+    return parse_prod_event(config.read_bytes())
+
+
+def parse_prod_event(raw):
     try:
-        event = json.loads(config.read_text(encoding="utf-8"))
+        event = json.loads(raw.decode("utf-8"))
         if (not isinstance(event, dict) or event.get("environment") != "production"
                 or not re.fullmatch(r"prod-[a-z0-9][a-z0-9-]{0,58}", event.get("id", ""))
                 or event.get("draft") is not False):
             raise ProdError("Production event and confirmed catalogue required")
-        application.validate_event(event)
         validate_origin(event["public_origin"])
         fields = {"environment", "id", "draft", "public_origin", "cafe_name", "title", "description",
                   "reward", "starts_at", "ends_at", "reward_until", "access_until", "products"}
@@ -109,9 +115,15 @@ def load_prod_event(config):
         dates = [datetime.fromisoformat(event[k].replace("Z", "+00:00")) for k in
                  ("starts_at", "ends_at", "reward_until", "access_until")]
         if (any(dt.utcoffset() is None for dt in dates)
-                or dates[0].astimezone(KST).date() != datetime(2026, 12, 1).date()
-                or dates[1:] != [datetime(2027, month, day, tzinfo=KST) for month, day in ((2, 1), (3, 1), (3, 31))]):
+                or dates[1:] != [COLLECTION_END, datetime(2027, 3, 1, tzinfo=KST), datetime(2027, 3, 31, tzinfo=KST)]):
             raise ProdError("Production event boundaries differ from the confirmed schedule")
+        start = dates[0].astimezone(KST)
+        if start.date() == EARLY_OPENING_DAY and start.microsecond == 0:
+            application.validate_event(event, max_event_days=(COLLECTION_END.date() - EARLY_OPENING_DAY).days)
+        elif start.date() == ORIGINAL_START.date():
+            application.validate_event(event)
+        else:
+            raise ProdError("Production opening is outside the approved dates")
         return event
     except (KeyError, TypeError, ValueError, OverflowError):
         raise ProdError("Invalid production event, catalogue or schedule") from None
@@ -248,6 +260,8 @@ def sync_dir(path):
 def prepare(state_dir, config, origin, recipient):
     import fcntl
     event = load_prod_event(config)
+    if datetime.fromtimestamp(application.timestamp(event["starts_at"]), KST).date() == EARLY_OPENING_DAY:
+        raise ProdError("The early opening requires a transition of the existing instance")
     require_origin(event, origin)
     if not isinstance(recipient, contact.ProductionEnrollment) or event["id"] != recipient.event_id:
         raise ProdError("Wrong production contact recipient")
@@ -438,12 +452,53 @@ def fixed_catalogue_fields(event):
 
 def update_catalog(state_dir, config, next_config, origin, recipient, *, authority=None):
     """While offline, authorize only a transition between two checked catalogue revisions."""
-    import fcntl
     old = load_prod_event(config)
     new = load_prod_event(next_config)
     require_origin(old, origin)
     if fixed_catalogue_fields(old) != fixed_catalogue_fields(new):
         raise ProdError("Only product photos and descriptions may change")
+    rebind_event(state_dir, config, next_config, old, new, recipient, authority)
+
+
+def update_start(state_dir, config, next_config, origin, recipient, instance_id, config_sha256, next_config_sha256,
+                 *, authority=None):
+    """Bind only the approved early opening, or undo it while there are still no customers."""
+    if not re.fullmatch(r"[a-f0-9]{64}", instance_id):
+        raise ProdError("Expected an independently identified instance")
+    revisions = []
+    for path, expected in ((config, config_sha256), (next_config, next_config_sha256)):
+        raw = canonical(path).read_bytes()
+        if not hmac.compare_digest(hashlib.sha256(raw).hexdigest(), expected):
+            raise ProdError("Staged configuration differs from the recorded revision")
+        revisions.append(parse_prod_event(raw))
+    old, new = revisions
+    require_origin(old, origin)
+    if old == new or {**old, "starts_at": new["starts_at"]} != new:
+        raise ProdError("Only the opening instant may change")
+    starts = [datetime.fromisoformat(event["starts_at"].replace("Z", "+00:00")).astimezone(KST) for event in revisions]
+    forward = starts[0] == ORIGINAL_START and starts[1].date() == EARLY_OPENING_DAY
+    reverse = starts[0].date() == EARLY_OPENING_DAY and starts[1] == ORIGINAL_START
+    if not (forward or reverse):
+        raise ProdError("Expected the original and early opening revisions")
+
+    def check_transition(db, access):
+        if db.execute("SELECT 1 FROM customers LIMIT 1").fetchone():
+            raise ProdError("Opening maintenance requires a pre-launch instance")
+        if forward:
+            now = access.clock()
+            if (datetime.fromtimestamp(now, KST).date() != EARLY_OPENING_DAY
+                    or not now <= starts[1].timestamp() <= now + 15 * 60):
+                raise ProdError("Stage an upcoming opening using the current synchronized server time")
+
+    rebind_event(state_dir, config, next_config, old, new, recipient, authority,
+                 expected_instance=instance_id, before_update=check_transition)
+    return {"source_config_sha256": config_sha256, "destination_config_sha256": next_config_sha256,
+            "previous_starts_at": old["starts_at"], "effective_starts_at": new["starts_at"]}
+
+
+def rebind_event(state_dir, config, next_config, old, new, recipient, authority, *,
+                 expected_instance=None, before_update=None):
+    import fcntl
     if Path(config).parent != Path(next_config).parent:
         raise ProdError("Stage both catalogue revisions beside the private photo directory")
     verify_product_photos(Path(next_config), new)
@@ -468,9 +523,13 @@ def update_catalog(state_dir, config, next_config, origin, recipient, *, authori
             access = PrivacyAccess(state, current, recipient, authority)
             if access.access() != "open":
                 raise ProdError("Catalogue maintenance requires an open production instance")
+            instance = staff_admin.prod_instance(db)
+            if expected_instance is not None and instance != expected_instance:
+                raise ProdError("Opening approval names another database instance")
             if current is new:
                 return
-            instance = staff_admin.prod_instance(db)
+            if before_update is not None:
+                before_update(db, access)
             tag = inventory(db, new, key, recipient.key_id, instance)
             db.execute("UPDATE metadata SET value=? WHERE key='prod_inventory_v1'", (tag,))
             validate_rows(db, new, key_path, recipient)
@@ -540,14 +599,18 @@ def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description="Linux PROD event operations")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("prepare", "check", "serve", "qr-export", "purge", "update-catalog"):
+    for name in ("prepare", "check", "serve", "qr-export", "purge", "update-catalog", "update-start"):
         command = commands.add_parser(name)
         command.add_argument("--state-dir", type=Path, required=True)
         command.add_argument("--config", type=Path, required=True)
         command.add_argument("--origin", required=True)
         command.add_argument("--recipient", type=Path, required=True)
-        if name == "update-catalog":
+        if name in ("update-catalog", "update-start"):
             command.add_argument("--next-config", type=Path, required=True)
+        if name == "update-start":
+            command.add_argument("--instance-id", required=True)
+            command.add_argument("--config-sha256", required=True)
+            command.add_argument("--next-config-sha256", required=True)
         if name == "purge":
             command.add_argument("--event-id", required=True)
         if name == "serve":
@@ -570,6 +633,10 @@ def main():
             run_purge(args.state_dir, event, recipient, PrivacyAccess(args.state_dir, event, recipient))
         elif args.command == "update-catalog":
             update_catalog(args.state_dir, args.config, args.next_config, args.origin, recipient)
+        elif args.command == "update-start":
+            receipt = update_start(args.state_dir, args.config, args.next_config, args.origin, recipient,
+                                   args.instance_id, args.config_sha256, args.next_config_sha256)
+            print(json.dumps(receipt))
         elif args.command == "check":
             check(args.state_dir, args.config, args.origin, recipient)
         elif args.command == "qr-export":

@@ -47,7 +47,7 @@ def timestamp(value):
     return int(parsed.timestamp())
 
 
-def validate_event(event):
+def validate_event(event, *, max_event_days=MAX_EVENT_DAYS):
     products = event.get("products", [])
     ids = [p["id"] for p in products]
     if len(ids) != 10 or len(set(ids)) != 10:
@@ -64,8 +64,8 @@ def validate_event(event):
     if not event["draft"]:
         start, end, reward = [timestamp(event.get(k)) for k in (
             "starts_at", "ends_at", "reward_until")]
-        if not start < end <= reward or end - start > MAX_EVENT_DAYS * 86400:
-            raise ValueError(f"이벤트 기간은 {MAX_EVENT_DAYS}일 이내이며, 보상 마감은 종료 시각과 같거나 늦어야 합니다.")
+        if not start < end <= reward or end - start > max_event_days * 86400:
+            raise ValueError(f"이벤트 기간은 {max_event_days}일 이내이며, 보상 마감은 종료 시각과 같거나 늦어야 합니다.")
     return event
 
 
@@ -614,7 +614,10 @@ def create_app(event_path=None, database=None, public_url="http://127.0.0.1:8765
         require_active()
         data = body()
         name, lookup, number = profile_input(data)
-        if data.get("notice_acknowledged") is not True:
+        if policy and policy.get("confirmation") == "consent":
+            if data.get("collection_consent") is not True:
+                raise APIError("등록하려면 개인정보 수집·이용에 동의해 주세요.")
+        elif data.get("notice_acknowledged") is not True:
             raise APIError("개인정보 처리 안내를 확인해 주세요.")
         if enrollment is None:
             raise APIError("운영 정책 확정 전에는 신규 가입을 받지 않습니다.", 403, "registration_closed")

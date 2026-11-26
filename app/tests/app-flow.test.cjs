@@ -40,6 +40,29 @@ test('PROD registration uses the displayed notice; the stamp board needs no port
   assert.equal(app.posts('/api/collect').length, 0);
 });
 
+test('PROD consent requires the opt-in and final review; card lookup needs neither', async () => {
+  const app = await openApp({ production: true, customer: false, confirmation: 'consent' });
+  await app.click('collect-button');
+  fillProfile(app);
+  await app.submitIdentity();
+  assert.match(app.element('identity-error').textContent, /동의/);
+  assert.equal(app.posts('/api/register').length, 0);
+  app.element('notice-acknowledged').checked = true;
+  await app.submitIdentity();
+  assert.equal(app.posts('/api/register').length, 0);
+  await app.click('confirm-registration');
+  assert.deepEqual(app.posts('/api/register').map(r => r.body),
+    [{ ...profile, collection_consent: true, notice_version: 'prod-fixture-v1' }]);
+
+  const finder = await openApp({ production: true, customer: false, confirmation: 'consent' });
+  await finder.click('collect-button');
+  await finder.click('identity-switch');
+  fillProfile(finder);
+  assert.equal(finder.element('registration-policy').hidden, true);
+  await finder.submitIdentity();
+  assert.deepEqual(finder.posts('/api/find').map(r => r.body), [profile]);
+});
+
 test('new QR visitor registers explicitly; the pending product still requires a collection POST', async () => {
   const app = await openApp({ customer: false });
   assert.equal(app.requests.filter(r => r.method === 'POST').length, 0);

@@ -14,7 +14,7 @@
   <script src="/static/collection-core.js?v=confirm-1" defer></script>
   {% if not production %}<script src="/static/stamp-art.js" defer></script>{% endif %}
   <script src="/static/phone-input.js?v=contact-1" defer></script>
-  <script src="/static/app.js?v={{ 'prod-catalog-1' if production else 'contact-1' }}" defer></script>
+  <script src="/static/app.js?v={{ 'prod-notice-2' if production else 'contact-1' }}" defer></script>
 </head>
 <body{% if production %} hidden data-environment="production"{% if prod_stamp_art %} data-stamp-art="approved"{% endif %}{% endif %}>
   <svg class="svg-defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -65,13 +65,29 @@
           <p id="identity-intro">{% if production %}이름과 휴대전화번호로 스탬프판을 등록하거나 찾을 수 있어요.{% else %}합성 검수 전용입니다. 지정받은 가상 이름과 전화번호를 입력해 주세요.{% endif %}</p>
           {% if not production %}<p class="fine-print">정식 가입은 준비 중입니다. 검수 환경에서는 지정된 합성 정보만 사용할 수 있어요.</p>{% endif %}
           <p id="identity-qr" class="notice" hidden></p>
-          <form data-notice-version="{{ notice_version }}" data-registration="{{ ('production' if production else 'synthetic') if registration_open else 'closed' }}" id="identity-form" method="post" autocomplete="off">
+          {% set detailed_notice = production and policy and policy.format == 'prod-registration-policy-v2' %}
+          <form data-notice-version="{{ notice_version }}" data-confirmation="{{ policy.confirmation if detailed_notice else 'acknowledgement' }}" data-registration="{{ ('production' if production else 'synthetic') if registration_open else 'closed' }}" id="identity-form" method="post" autocomplete="off">
+            {% if detailed_notice %}
+            <details id="registration-policy" class="help" open>
+              <summary>개인정보 수집·이용 안내</summary>
+              <p class="policy-text">{{ policy.notice_text }}</p>
+              <p>개인정보처리자 · {{ policy.controller }}</p>
+              <p>수집 항목 · 이름, 휴대전화번호</p>
+              <p>처리 목적 · {{ policy.purpose }}</p>
+              <p>보유기간 · {{ policy.retention }}</p>
+              <p>거부 시 처리 · {{ policy.refusal }}</p>
+              <p>철회·삭제 방법 · {{ policy.withdrawal }}</p>
+              <p>문의 · {{ policy.inquiry_contact }}</p>
+              <p>안내 버전 · {{ policy.notice_version }}</p>
+            </details>
+            {% endif %}
             <label for="identity-name">이름</label>
             <input id="identity-name" type="text" required maxlength="80" autocomplete="off">
             <label for="identity-phone">휴대전화번호</label>
             <input id="identity-phone" type="tel" required inputmode="numeric" aria-describedby="phone-help identity-error" autocomplete="off">
             <p id="phone-help" class="fine-print">숫자만 입력해 주세요. 하이픈은 자동으로 입력됩니다.</p>
             <div id="registration-notice">
+              {% if not detailed_notice %}
               <details class="help">
                 <summary>개인정보 처리 안내 보기</summary>
                 {% if production %}
@@ -91,7 +107,8 @@
                 <p>비공개 시연용 안내 · {{ notice_version }}</p>
                 {% endif %}
               </details>
-              <label class="checkbox-label"><input id="notice-acknowledged" type="checkbox" required>{% if production %}개인정보 처리 안내를 확인했습니다.{% else %}개인정보 수집·이용 안내를 확인했습니다{% endif %}</label>
+              {% endif %}
+              <label class="checkbox-label"><input id="notice-acknowledged" type="checkbox" required>{% if detailed_notice and policy.confirmation == 'consent' %}개인정보 수집·이용에 동의합니다.{% elif production %}개인정보 처리 안내를 확인했습니다.{% else %}개인정보 수집·이용 안내를 확인했습니다{% endif %}</label>
             </div>
             <p id="identity-error" class="error-text" role="alert"></p>
             <button id="identity-submit" type="submit" class="button primary">입력 정보 확인</button>

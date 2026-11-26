@@ -43,6 +43,14 @@ def read_policy(descriptor, path, raw):
         descriptor, EVENT, path, approved_policy_sha256=hashlib.sha256(raw).hexdigest())
 
 
+def detailed_approval(key_id, **changes):
+    detail = dict(format="prod-registration-policy-v2", confirmation="consent",
+                  controller="Fixture store", refusal="Fixture refusal terms",
+                  withdrawal="Fixture withdrawal procedure")
+    detail.update(changes)
+    return approval(key_id, **detail)
+
+
 @pytest.mark.parametrize("changes", [
     {"format": "synthetic-contact-v1"}, {"status": "draft"}, {"event_id": "demo-foreign"},
     {"recipient_key_id": "a" * 64}, {"notice_version": "synthetic-contact-v1"},
@@ -69,6 +77,51 @@ def test_missing_unpinned_changed_or_withdrawn_policy(tmp_path):
     assert pinned.approved_notice() is None
     policy.unlink()
     assert pinned.approved_notice() is None
+
+
+@pytest.mark.parametrize("changes", [
+    {"controller": " "}, {"refusal": ""}, {"withdrawal": None}, {"confirmation": "other"},
+    {"format": "prod-registration-policy-v1"}, {"unexpected": "value"},
+])
+def test_detailed_approval_requires_complete_pinned_terms(tmp_path, changes):
+    _, descriptor = make_config(tmp_path)
+    recipient = prod.contact.ProductionEnrollment.read(descriptor, EVENT)
+    raw = detailed_approval(recipient.key_id, **changes)
+    assert read_policy(descriptor, tmp_path / "notice.json", raw).approved_notice() is None
+
+
+@LINUX
+@pytest.mark.parametrize("confirmation,field,label", [
+    ("consent", "collection_consent", "개인정보 수집·이용에 동의합니다."),
+    ("acknowledgement", "notice_acknowledged", "개인정보 처리 안내를 확인했습니다."),
+])
+def test_pinned_confirmation_matches_page_api_and_record(tmp_path, monkeypatch, confirmation, field, label):
+    state, config, descriptor, recipient = ready_state(tmp_path)
+    policy_path = tmp_path / "notice.json"
+    raw = detailed_approval(recipient.key_id, confirmation=confirmation)
+    recipient = read_policy(descriptor, policy_path, raw)
+    client = prod.prod_app(state, config, ORIGIN, recipient, authority=authority_for(state, config)).test_client()
+    now = datetime.fromisoformat("2026-12-12T12:00:00+09:00").timestamp()
+    monkeypatch.setattr(prod.application.time, "time", lambda: now)
+    page = client.get("/", base_url=ORIGIN).text
+    assert page.count('type="checkbox"') == 1 and label in page
+    assert 'id="registration-policy" class="help" open' in page
+    terms = ("Fixture store", "이름, 휴대전화번호", "Synthetic purpose", "Fixture retention",
+             "Fixture refusal terms", "Fixture withdrawal procedure", "Fixture help desk")
+    assert all(page.index(term) < page.index('id="identity-name"') for term in terms)
+    data = {"name": NAME, "phone": NUMBER, "notice_version": NOTICE}
+    wrong_field = "notice_acknowledged" if field == "collection_consent" else "collection_consent"
+
+    def post(extra):
+        return client.post("/api/register", base_url=ORIGIN, headers=HEADERS, json={**data, **extra})
+
+    for extra in ({}, {wrong_field: True}, {field: "true"}, {field: False}, {field: 1}):
+        assert post(extra).status_code == 400
+    assert post({field: True, "notice_version": "prod-old-ui"}).status_code == 409
+    assert post({field: True}).status_code == 200
+    with closing(prod.application.connect_db(prod.database_path(state), mode="ro")) as db:
+        assert [tuple(r) for r in db.execute("SELECT notice_version,notice_acknowledged_at FROM customer_profiles")] == [
+            (NOTICE, int(now))]
 
 
 @LINUX
@@ -156,10 +209,12 @@ def test_pinned_notice_signup_masked_sealed_unique_and_find_after_closure(tmp_pa
 
 
 @LINUX
-def test_policy_withdrawn_while_waiting_for_write_lock(tmp_path, monkeypatch):
+@pytest.mark.parametrize("consent", [False, True])
+def test_policy_withdrawn_while_waiting_for_write_lock(tmp_path, monkeypatch, consent):
     state, config, descriptor, recipient = ready_state(tmp_path)
     policy = tmp_path / "notice.json"
-    recipient = read_policy(descriptor, policy, approval(recipient.key_id))
+    raw = detailed_approval(recipient.key_id) if consent else approval(recipient.key_id)
+    recipient = read_policy(descriptor, policy, raw)
     app = prod.prod_app(state, config, ORIGIN, recipient, authority=authority_for(state, config))
     monkeypatch.setattr(prod.application.time, "time", lambda: 1800000000)
     before_lock = threading.Event()
@@ -171,7 +226,8 @@ def test_policy_withdrawn_while_waiting_for_write_lock(tmp_path, monkeypatch):
     monkeypatch.setattr(type(recipient), "approved_notice", notify)
     responses = []
     def register():
-        responses.append(app.test_client().post("/api/register", base_url=ORIGIN, headers=HEADERS, json=REGISTER))
+        data = {**REGISTER, "collection_consent": True} if consent else REGISTER
+        responses.append(app.test_client().post("/api/register", base_url=ORIGIN, headers=HEADERS, json=data))
     with app.write_lock:
         worker = threading.Thread(target=register)
         worker.start()

@@ -121,9 +121,17 @@ class ProductionEnrollment:
             policy = json.loads(raw)
             fields = {"format", "status", "event_id", "recipient_key_id", "notice_version", "notice_text",
                       "purpose", "legal_basis_ref", "retention", "inquiry_contact", "approved_at"}
-            if (not isinstance(policy, dict) or set(policy) != fields
+            if not isinstance(policy, dict):
+                return None
+            if policy.get("format") == "prod-registration-policy-v2":
+                fields.update({"controller", "confirmation", "refusal", "withdrawal"})
+                if policy.get("confirmation") not in ("consent", "acknowledgement"):
+                    return None
+            elif policy.get("format") != "prod-registration-policy-v1":
+                return None
+            if (set(policy) != fields
                     or any(not isinstance(v, str) or not v.strip() for v in policy.values())
-                    or policy["format"] != "prod-registration-policy-v1" or policy["status"] != "approved"
+                    or policy["status"] != "approved"
                     or policy["event_id"] != self.event_id or policy["recipient_key_id"] != self.key_id
                     or not re.fullmatch(r"prod-[a-z0-9][a-z0-9.-]{0,58}", policy["notice_version"])):
                 return None
