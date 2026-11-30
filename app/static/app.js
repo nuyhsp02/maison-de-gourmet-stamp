@@ -13,6 +13,8 @@
   const icons = new Set(['cup', 'cream', 'tea', 'glass', 'bean', 'bread', 'cake', 'cookie', 'bag']);
   let state, pendingId = null, busy = false, toastTimer;
   let findingCard = false, phoneRegistered = false, reviewingRegistration = false;
+  let redeemConfirmationCsrf = null;
+  const redeemDialog = $('redeem-dialog');
   let qrKey = location.pathname.startsWith('/q/') ? location.pathname.slice(3) : null;
   let enteringIdentity = false, stateRead = 0;
   const recoveryButton = $('recovery-button');
@@ -66,6 +68,7 @@
     catch (_) { throw new Error('서버 응답을 확인할 수 없어요. 잠시 후 다시 시도해 주세요.'); }
     if (!response.ok) {
       if (production && ['privacy_closed', 'privacy_unavailable'].includes(result.code)) {
+        closeRedeemConfirmation();
         state = null;
         ++stateRead;
         clearIdentityForm();
@@ -224,6 +227,26 @@
     item.append(seal, text('span', p.short_name || p.name, 'stamp-name'), text('span', collected ? '수집 완료' : '수집 전', 'stamp-status'));
     return item;
   }
+  function canRedeem() {
+    return state?.customer?.count === 10 && state.customer.status === 'complete' &&
+      state.reward_open && Boolean(state.csrf);
+  }
+  function closeRedeemConfirmation() {
+    redeemConfirmationCsrf = null;
+    if (redeemDialog.open) redeemDialog.close();
+  }
+  function renderRedeemConfirmation() {
+    const eligible = canRedeem();
+    const confirmedCard = eligible && redeemConfirmationCsrf === state.csrf;
+    $('redeem-button').hidden = !eligible;
+    $('redeem-button').disabled = busy || !eligible;
+    if (redeemDialog.open && !confirmedCard) closeRedeemConfirmation();
+    $('confirm-redeem').disabled = busy || !redeemDialog.open || !confirmedCard;
+    $('confirm-redeem').textContent = busy ? '처리 중…' : '수령 완료 처리';
+    $('cancel-redeem').disabled = busy;
+    $('close-redeem').disabled = busy;
+    redeemDialog.setAttribute('aria-busy', String(busy && redeemDialog.open));
+  }
   function render(justAdded) {
     if (!state) return;
     const e = state.event, c = state.customer;
@@ -267,12 +290,11 @@
       $('reward-date').textContent = redeemed ? '지급 완료 · ' + dateTime(c.redeemed_at) : e.draft ? '직원에게 이 화면을 보여주세요.' : production ?
         `직원에게 이 화면을 보여주세요. ${PROD_REWARD_PERIOD}` :
         '직원에게 이 화면을 보여주세요. 지급 마감: ' + new Date(e.reward_until).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' });
-      $('redeem-button').hidden = redeemed || !state.reward_open;
-      $('redeem-button').disabled = busy || redeemed || !state.reward_open;
       if (redeemed) $('redeem-error').textContent = '';
       $('reward-warning').hidden = redeemed;
       if (!redeemed && !state.reward_open) $('reward-date').textContent = '보상 지급 기간이 아닙니다. 직원에게 문의해 주세요.';
     }
+    renderRedeemConfirmation();
     $('scan-button').hidden = count === 10;
     $('scan-caption').hidden = count === 10;
     $('scan-button').disabled = busy || !c || !isActive();
@@ -550,10 +572,12 @@
   });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
+      closeRedeemConfirmation();
       if (scanning) closeScanner();
     } else if (state && !busy) { refresh().catch(() => {}); }
   });
   window.addEventListener('pagehide', () => {
+    closeRedeemConfirmation();
     clearIdentityForm();
     if (state && !state.customer) renderIdentity();
     if (scanning) closeScanner();
@@ -596,12 +620,39 @@
     $('cancel-restore').addEventListener('click', () => $('restore-dialog').close());
     $('restore-dialog').addEventListener('close', () => { recoveryToken = ''; history.replaceState(null, '', '/'); });
   }
-  $('redeem-button').addEventListener('click', () => action(async () => {
+  $('redeem-button').addEventListener('click', () => {
+    if (busy || document.hidden || !canRedeem() || redeemDialog.open) return;
     $('redeem-error').textContent = '';
-    const result = await api('/api/redeem', { confirm_received: true });
-    state = result; render();
-    toast(result.already_redeemed ? '이미 지급 완료된 컬렉션이에요.' : '보상 지급 완료로 기록했어요.');
-  }, 'redeem-error'));
+    $('redeem-dialog-error').textContent = '';
+    redeemConfirmationCsrf = state.csrf;
+    redeemDialog.showModal();
+    renderRedeemConfirmation();
+    $('cancel-redeem').focus();
+  });
+  for (const id of ['cancel-redeem', 'close-redeem']) $(id).addEventListener('click', () => {
+    if (!busy) closeRedeemConfirmation();
+  });
+  redeemDialog.addEventListener('cancel', event => {
+    event.preventDefault();
+    if (!busy) closeRedeemConfirmation();
+  });
+  redeemDialog.addEventListener('close', () => {
+    if (!redeemDialog.open) {
+      redeemConfirmationCsrf = null;
+      renderRedeemConfirmation();
+    }
+  });
+  $('confirm-redeem').addEventListener('click', () => {
+    if (busy || document.hidden || !redeemDialog.open || !canRedeem() || redeemConfirmationCsrf !== state.csrf) return;
+    return action(async () => {
+      $('redeem-dialog-error').textContent = '';
+      const result = await api('/api/redeem', { confirm_received: true });
+      state = result;
+      closeRedeemConfirmation();
+      render();
+      toast(result.already_redeemed ? '이미 지급 완료된 컬렉션이에요.' : '보상 지급 완료로 기록했어요.');
+    }, 'redeem-dialog-error');
+  });
 
   async function init() {
     $('loading').hidden = false; $('load-error').hidden = true;

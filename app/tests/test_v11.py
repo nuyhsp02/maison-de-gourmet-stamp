@@ -47,7 +47,7 @@ def test_confirmation_assets_bypass_legacy_cache_and_are_not_stored(app):
     client = app.test_client()
     page = client.get("/", base_url=BASE)
     assert page.headers["Cache-Control"] == "no-store"
-    for filename, version in (("app.js", "contact-1"), ("phone-input.js", "contact-1"), ("style.css", "stamp-ui-1"),
+    for filename, version in (("app.js", "reward-confirm-1"), ("phone-input.js", "contact-1"), ("style.css", "stamp-ui-1"),
                               ("collection-core.js", "confirm-1")):
         path = "/static/" + filename
         assert f'"{path}"' not in page.text
@@ -59,12 +59,18 @@ def test_confirmation_assets_bypass_legacy_cache_and_are_not_stored(app):
         assert asset.data == (ROOT / "static" / filename).read_bytes()
 
 
-def test_v11_single_button_markup_and_core_are_present(app):
+def test_reward_confirmation_markup_preserves_warning_and_scanner_core(app):
     response = app.test_client().get("/", base_url=BASE)
     assert response.text.count('id="redeem-button"') == 1
-    assert 'id="redeem-dialog"' not in response.text
+    assert response.text.count('id="redeem-dialog"') == 1
+    assert 'aria-labelledby="redeem-title" aria-describedby="redeem-description"' in response.text
     assert 'id="received-checkbox"' not in response.text
-    assert 'id="confirm-redeem"' not in response.text
+    assert response.text.count('id="confirm-redeem"') == 1
+    assert 'id="cancel-redeem" type="button" class="button secondary" autofocus' in response.text
+    assert '보상 수령을 완료하시겠습니까?' in response.text
+    assert '이 버튼은 매장 직원 확인용입니다.' in response.text
+    assert '고객에게 실제 보상을 전달했는지 확인해 주세요.' in response.text
+    assert '수령 완료 처리 후에는 이전 상태로 되돌릴 수 없습니다.' in response.text
     assert 'id="viewfinder"' in response.text
     assert '직원 인증이 없는 버튼' in response.text
     assert response.text.index('id="reward-warning"') < response.text.index('id="redeem-button"')

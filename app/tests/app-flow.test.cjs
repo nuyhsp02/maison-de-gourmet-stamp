@@ -434,21 +434,188 @@ test('expired session at product confirmation never falls through to customer cr
   assert.equal(app.element('identity-panel').hidden, false);
   assert.equal(app.element('pending-panel').hidden, false);
 });
-test('one reward button directly posts, no checkbox/dialog; state survives reread', async () => {
+test('reward requires a separate confirmation and records once; state survives reread', async () => {
   const stamps = Object.fromEntries(Array.from({ length: 10 }, (_, i) => ['p' + i, 1]));
   const server = { customer: { stamps, count: 10, status: 'complete' }, phase: 'demo', reward_open: true };
   const app = await openApp({ url: 'http://127.0.0.1:8765/', server });
   assert.equal(app.element('redeem-button').hidden, false);
   await Promise.all(Array.from({ length: 8 }, () => app.click('redeem-button')));
+  assert.equal(app.element('redeem-dialog').open, true);
+  assert.equal(app.posts('/api/redeem').length, 0);
+  await Promise.all(Array.from({ length: 8 }, () => app.click('confirm-redeem')));
   assert.equal(app.posts('/api/redeem').length, 1);
   assert.equal(app.posts('/api/redeem')[0].body.confirm_received, true);
   assert.equal(app.element('redeem-button').hidden, true);
   assert.equal(app.element('redeem-button').disabled, true);
   assert.equal(server.customer.status, 'redeemed');
+  assert.equal(app.element('redeem-dialog').open, false);
   const reopened = await openApp({ url: 'http://127.0.0.1:8765/', server });
   assert.equal(reopened.element('redeem-button').hidden, true);
   assert.equal(reopened.element('redeem-button').disabled, true);
 });
+
+function rewardFixture() {
+  return productionServer({ stamps: Object.fromEntries(Array.from({ length: 10 }, (_, i) => ['p' + i, 1])),
+    count: 10, status: 'complete', redeemed_at: null });
+}
+const rewardOptions = server => ({ production: true, url: new URL('/', URL_A).href, server });
+
+for (const dismiss of ['cancel-redeem', 'close-redeem', 'Escape', 'native close']) {
+  test('reward confirmation can be dismissed without any POST or customer change: ' + dismiss, async () => {
+    const server = rewardFixture(), before = JSON.stringify(server);
+    const app = await openApp(rewardOptions(server));
+    await app.click('redeem-button');
+    assert.equal(app.element('redeem-dialog').open, true);
+    assert.equal(app.requests.filter(r => r.method === 'POST').length, 0);
+    if (dismiss === 'Escape') await app.escapeDialog('redeem-dialog');
+    else if (dismiss === 'native close') await app.element('redeem-dialog').close();
+    else await app.click(dismiss);
+    assert.equal(app.element('redeem-dialog').open, false);
+    // Even a dispatched click after closing must not reuse an old confirmation.
+    await app.element('confirm-redeem').fire('click');
+    assert.equal(app.requests.filter(r => r.method === 'POST').length, 0);
+    assert.equal(JSON.stringify(server), before);
+    await app.click('redeem-button');
+    assert.equal(app.element('redeem-dialog').open, true);
+    assert.equal(app.posts('/api/redeem').length, 0);
+  });
+}
+
+test('reward confirmation suppresses repeated clicks and cannot be dismissed while the response is pending', async () => {
+  const server = rewardFixture();
+  let release, reached;
+  const started = new Promise(resolve => { reached = resolve; });
+  const app = await openApp({ ...rewardOptions(server), redeemHook: () => new Promise(resolve => {
+    release = resolve; reached();
+  }) });
+  await app.click('redeem-button');
+  const pending = app.click('confirm-redeem');
+  await started;
+  assert.equal(app.element('confirm-redeem').disabled, true);
+  await Promise.all(Array.from({ length: 6 }, () => app.click('confirm-redeem')));
+  await app.click('cancel-redeem'); await app.click('close-redeem');
+  await app.escapeDialog('redeem-dialog');
+  assert.equal(app.element('redeem-dialog').open, true);
+  assert.equal(app.posts('/api/redeem').length, 1);
+  assert.equal(server.customer.status, 'complete');
+  release(); await pending;
+  assert.equal(app.element('redeem-dialog').open, false);
+  assert.equal(server.customer.status, 'redeemed');
+  assert.match(app.element('toast').textContent, /지급 완료/);
+  assert.equal(app.posts('/api/redeem')[0].body.confirm_received, true);
+});
+
+test('an already-redeemed reply closes confirmation and preserves all collected stamps', async () => {
+  const server = rewardFixture(), before = JSON.stringify(server.customer.stamps);
+  const app = await openApp({ ...rewardOptions(server), redeemHook: () => {
+    server.customer.status = 'redeemed'; server.customer.redeemed_at = 1;
+  } });
+  await app.click('redeem-button'); await app.click('confirm-redeem');
+  assert.equal(app.posts('/api/redeem').length, 1);
+  assert.equal(app.element('redeem-dialog').open, false);
+  assert.equal(app.element('redeem-button').hidden, true);
+  assert.match(app.element('toast').textContent, /이미 지급 완료/);
+  assert.equal(JSON.stringify(server.customer.stamps), before);
+});
+
+test('a rejected reward stays unredeemed, shows a dialog error and retries only on another explicit confirmation', async () => {
+  const server = rewardFixture(), before = JSON.stringify(server);
+  const options = { ...rewardOptions(server),
+    redeemFailure: { status: 503, code: 'storage_unavailable', error: '잠시 후 다시 확인해 주세요.' } };
+  const app = await openApp(options);
+  await app.click('redeem-button'); await app.click('confirm-redeem');
+  assert.equal(app.posts('/api/redeem').length, 1);
+  assert.equal(app.element('redeem-dialog').open, true);
+  assert.match(app.element('redeem-dialog-error').textContent, /다시 확인/);
+  assert.equal(app.element('confirm-redeem').disabled, false);
+  assert.equal(JSON.stringify(server), before);
+  // A successful state reread does not turn a failure into a second write.
+  assert.ok(app.requests.filter(r => r.path === '/api/state').length >= 2);
+  options.redeemFailure = null;
+  await app.click('confirm-redeem');
+  assert.equal(app.posts('/api/redeem').length, 2);
+  assert.equal(server.customer.status, 'redeemed');
+  assert.equal(app.element('redeem-dialog').open, false);
+});
+
+for (const failure of ['session expired', 'reward closed']) {
+  test('reward rejection invalidates an open confirmation when ' + failure, async () => {
+    const server = rewardFixture();
+    const app = await openApp({ ...rewardOptions(server), redeemHook: () => {
+      if (failure === 'session expired') server.customer = null;
+      else server.reward_open = false;
+    }, redeemFailure: failure === 'session expired' ?
+      { status: 401, code: 'session_required', error: '카드를 다시 찾아 주세요.' } :
+      { status: 409, code: 'reward_closed', error: '보상 지급 기간이 아닙니다.' } });
+    await app.click('redeem-button'); await app.click('confirm-redeem');
+    assert.equal(app.element('redeem-dialog').open, false);
+    await app.element('confirm-redeem').fire('click');
+    assert.equal(app.posts('/api/redeem').length, 1);
+    assert.equal(app.posts('/api/register').length, 0);
+    if (failure === 'session expired') assert.equal(app.element('identity-panel').hidden, false);
+    else assert.equal(server.customer.status, 'complete');
+  });
+}
+
+for (const event of ['visibility', 'pagehide']) {
+  test('reward confirmation cannot survive leaving and returning to the page: ' + event, async () => {
+    const server = rewardFixture(), before = JSON.stringify(server);
+    const app = await openApp(rewardOptions(server));
+    await app.click('redeem-button');
+    if (event === 'visibility') await app.visibility(true);
+    else await app.windowEvent('pagehide');
+    assert.equal(app.element('redeem-dialog').open, false);
+    if (event === 'visibility') await app.visibility(false);
+    else await app.windowEvent('pageshow', { persisted: true });
+    await app.element('confirm-redeem').fire('click');
+    assert.equal(app.posts('/api/redeem').length, 0);
+    assert.equal(JSON.stringify(server), before);
+    await app.click('redeem-button');
+    assert.equal(app.element('redeem-dialog').open, true);
+    assert.equal(app.posts('/api/redeem').length, 0);
+  });
+}
+
+for (const change of ['session expired', 'another card session', 'cancelled last stamp', 'redeemed elsewhere', 'reward closed']) {
+  test('refreshed server state invalidates a stale reward confirmation: ' + change, async () => {
+    const server = rewardFixture();
+    const app = await openApp(rewardOptions(server));
+    await app.click('redeem-button');
+    if (change === 'session expired') server.customer = null;
+    else if (change === 'another card session') {
+      server.customer = rewardFixture().customer;
+      server.csrf = 'different-card-session-csrf';
+    } else if (change === 'cancelled last stamp') {
+      delete server.customer.stamps.p9; server.customer.count = 9; server.customer.status = 'collecting';
+    } else if (change === 'redeemed elsewhere') {
+      server.customer.status = 'redeemed'; server.customer.redeemed_at = 1;
+    } else server.reward_open = false;
+    const before = JSON.stringify(server);
+    await app.click('retry-load');
+    assert.equal(app.element('redeem-dialog').open, false);
+    await app.element('confirm-redeem').fire('click');
+    assert.equal(app.posts('/api/redeem').length, 0);
+    assert.equal(JSON.stringify(server), before);
+  });
+}
+
+test('a hidden page or missing complete card cannot open or bypass reward confirmation', async () => {
+  for (const state of ['hidden', 'no customer', 'incomplete', 'redeemed', 'reward closed']) {
+    const server = rewardFixture();
+    if (state === 'no customer') server.customer = null;
+    else if (state === 'incomplete') { server.customer.count = 9; server.customer.status = 'collecting'; delete server.customer.stamps.p9; }
+    else if (state === 'redeemed') { server.customer.status = 'redeemed'; server.customer.redeemed_at = 1; }
+    else if (state === 'reward closed') server.reward_open = false;
+    const app = await openApp({ ...rewardOptions(server), hidden: state === 'hidden' });
+    const before = JSON.stringify(server);
+    await app.element('redeem-button').fire('click');
+    await app.element('confirm-redeem').fire('click');
+    assert.equal(app.element('redeem-dialog').open, false, state);
+    assert.equal(app.posts('/api/redeem').length, 0, state);
+    assert.equal(JSON.stringify(server), before, state);
+  }
+});
+
 for (const event of ['pagehide', 'visibility']) {
   test('navigation interrupted before session response cannot auto collect: ' + event, async () => {
     let release, first = true;
@@ -567,6 +734,8 @@ test('reopened scanner can reconfirm a staff-cancelled last stamp and enable one
     }
   }
   await app.click('redeem-button'); await app.click('redeem-button');
+  assert.equal(app.posts('/api/redeem').length, 0);
+  await app.click('confirm-redeem');
   assert.equal(app.posts('/api/collect').length, 2);
   assert.equal(app.posts('/api/redeem').length, 1);
   assert.equal(customer.status, 'redeemed');
@@ -576,11 +745,14 @@ test('lost reward response is reconciled to completed state without an active re
   const server = { customer: { stamps, count: 10, status: 'complete' }, phase: 'demo', reward_open: true };
   const app = await openApp({ url: 'http://127.0.0.1:8765/', server, loseRedeemResponse: true });
   await app.click('redeem-button');
+  assert.equal(app.posts('/api/redeem').length, 0);
+  await app.click('confirm-redeem');
   assert.equal(app.posts('/api/redeem').length, 1);
   assert.equal(app.element('redeem-button').hidden, true);
   assert.equal(app.element('redeem-button').disabled, true);
   assert.equal(app.element('redeem-error').textContent, '');
   assert.equal(server.customer.status, 'redeemed');
+  assert.equal(app.element('redeem-dialog').open, false);
 });
 test('scanner closed while native decode is pending cannot collect', async () => {
   let release;
@@ -635,12 +807,13 @@ test('V1.2 branded tree displays restored collection without changing customer d
   assert.equal(JSON.stringify(server), before);
 });
 
-test('V1.2 ten ornaments remain collected after one-button reward and reopening', async () => {
+test('V1.2 ten ornaments remain collected after confirmed reward and reopening', async () => {
   const stamps = Object.fromEntries(Array.from({ length: 10 }, (_, i) => ['p' + i, 1]));
   const server = { customer: { stamps, count: 10, status: 'complete' }, phase: 'demo', reward_open: true };
   const app = await openApp({ url: 'http://127.0.0.1:8765/', server });
   assert.equal(app.element('stamp-tree').children.length, 10);
   await app.click('redeem-button');
+  await app.click('confirm-redeem');
   const reopened = await openApp({ url: 'http://127.0.0.1:8765/', server });
   assert.equal(reopened.element('stamp-tree').children.filter(item => item.className.includes('collected')).length, 10);
   assert.equal(reopened.element('stamp-count').textContent, 10);

@@ -91,7 +91,7 @@ async function openApp(options = {}) {
   }
   const snapshot = pending => clone({ event: { draft: true, title: '테스트', cafe_name: '카페',
     description: '테스트', products, reward: '선물' }, ...server,
-    csrf: server.customer ? 'test-csrf' : null, pending });
+    csrf: server.customer ? (server.csrf || 'test-csrf') : null, pending });
   const context = {
     console, URL, Uint8ClampedArray, setTimeout(fn, ms) { const id = ++timerId; timers.set(id, { fn, ms }); return id; },
     clearTimeout(id) { timers.delete(id); }, document, location, history,
@@ -137,10 +137,16 @@ async function openApp(options = {}) {
           if (options.loseCollectResponse) throw new Error('network lost after commit');
         }
       } else if (parsed.pathname === '/api/redeem') {
-        const already = server.customer.status === 'redeemed';
-        server.customer.status = 'redeemed'; server.customer.redeemed_at = 1;
-        value = { ...snapshot(null), already_redeemed: already };
-        if (options.loseRedeemResponse) throw new Error('network lost after redemption');
+        if (options.redeemHook) await options.redeemHook();
+        if (options.redeemFailure) {
+          status = options.redeemFailure.status;
+          value = { code: options.redeemFailure.code, error: options.redeemFailure.error };
+        } else {
+          const already = server.customer.status === 'redeemed';
+          server.customer.status = 'redeemed'; server.customer.redeemed_at = 1;
+          value = { ...snapshot(null), already_redeemed: already };
+          if (options.loseRedeemResponse) throw new Error('network lost after redemption');
+        }
       } else throw new Error('Unexpected test route: ' + parsed.pathname);
       return { ok: status === 200, status, json: async () => clone(value) };
     }

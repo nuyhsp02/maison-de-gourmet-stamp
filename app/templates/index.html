@@ -14,7 +14,7 @@
   <script src="/static/collection-core.js?v=confirm-1" defer></script>
   {% if not production %}<script src="/static/stamp-art.js" defer></script>{% endif %}
   <script src="/static/phone-input.js?v=contact-1" defer></script>
-  <script src="/static/app.js?v={{ 'customer-period-1' if production else 'contact-1' }}" defer></script>
+  <script src="/static/app.js?v=reward-confirm-1" defer></script>
 </head>
 <body{% if production %} hidden data-environment="production"{% if prod_stamp_art %} data-stamp-art="approved"{% endif %}{% endif %}>
   <svg class="svg-defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -145,7 +145,7 @@
             <svg class="reward-flower" aria-hidden="true"><use href="#winter-star"/></svg><p class="eyebrow">A LITTLE GIFT FOR YOUR WINTER</p>
             <h2 id="reward-title"></h2><p id="reward-description"></p><p id="reward-date" class="fine-print"></p>
             <p id="reward-warning" class="warning-text" hidden>직원 인증이 없는 버튼입니다. 고객도 누를 수 있으며, 처리 후에는 되돌리거나 다시 받을 수 없어요. 직원이 실물 지급 후 눌러 주세요.</p>
-            <button id="redeem-button" class="button primary" hidden>직원용 · 실물 지급 완료 (1회 처리)</button>
+            <button id="redeem-button" type="button" class="button primary" hidden>수령하기</button>
             <p id="redeem-error" class="error-text" role="alert"></p>
           </section>
           <button id="scan-button" class="button primary scan-button"><svg><use href="#scan"/></svg><span>QR 연속 스캔하기</span><svg><use href="#arrow"/></svg></button>
@@ -176,6 +176,19 @@
   </main>
   <footer class="site-footer"><span>Maison de Gourmet</span><span>A WARM LITTLE CHRISTMAS.</span></footer>
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <dialog id="redeem-dialog" aria-labelledby="redeem-title" aria-describedby="redeem-description">
+    <div class="dialog-heading"><h2 id="redeem-title">보상 수령을 완료하시겠습니까?</h2><button id="close-redeem" type="button" class="icon-button" aria-label="보상 수령 확인 닫기">×</button></div>
+    <div id="redeem-description">
+      <p><strong>이 버튼은 매장 직원 확인용입니다.</strong></p>
+      <p>고객에게 실제 보상을 전달했는지 확인해 주세요.</p>
+      <p>수령 완료 처리 후에는 이전 상태로 되돌릴 수 없습니다.</p>
+    </div>
+    <p id="redeem-dialog-error" class="error-text" role="alert"></p>
+    <div class="product-confirm-actions">
+      <button id="cancel-redeem" type="button" class="button secondary" autofocus>취소</button>
+      <button id="confirm-redeem" type="button" class="button primary" disabled>수령 완료 처리</button>
+    </div>
+  </dialog>
   <dialog id="scanner-dialog" aria-labelledby="scanner-title">
     <section id="pending-panel" hidden aria-labelledby="pending-title">
       <h2 id="pending-title" tabindex="-1"></h2>
