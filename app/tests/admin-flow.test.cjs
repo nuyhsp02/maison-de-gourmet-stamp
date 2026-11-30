@@ -12,7 +12,7 @@ const february = Date.parse('2027-02-01T00:00:00+09:00') / 1000;
 const march = Date.parse('2027-03-01T00:00:00+09:00') / 1000;
 const session = {role:'staff', csrf:'test-only-csrf', actor:'fixture', server_now:february - 3600,
   expires_at:february + 3600, period:'collection', next_transition_at:february};
-const statistics = {cards:1, stamps:1, redeemed:0, distribution:[0,1,0,0,0,0,0,0,0,0,0]};
+const statistics = {cards:1, stamps:1, today_stamps:1, reward_ready:0, redeemed:0, distribution:[0,1,0,0,0,0,0,0,0,0,0]};
 const customer = {name:'가상 손님', customer_id:'synthetic-card', redeemed_at:null,
   permissions:{period:'collection',can_cancel:true,can_correct:false}, correction_revision:3,
   stamps:[{name:'시연 라떼', product_id:'example-latte', collected_at:500, revision:2}]};
@@ -81,7 +81,10 @@ test('staff login clears password, fetches protected stats only after authentica
   await ui.element('login-form').fire('submit');
   assert.equal(ui.element('password').value, '');
   assert.equal(ui.element('workspace').hidden, false);
-  assert.equal(ui.element('cards').textContent, '1장');
+  assert.equal(ui.element('cards').textContent, '1명');
+  assert.equal(ui.element('today-stamps').textContent, '1개');
+  assert.equal(ui.element('reward-ready').textContent, '0명');
+  assert.equal(ui.element('redeemed').textContent, '0건');
   assert.equal(ui.element('distribution').children.length, 11);
   assert.deepEqual(ui.requests[1].body, {password:'test value from form'});
   assert.ok(!ui.requests[1].url.includes('test'));
@@ -596,4 +599,173 @@ test('staff card and pending controls are cleared on a server privacy closure', 
   assert.equal(ui.element('workspace').hidden, true);
   assert.equal(ui.element('product-rows').children.length, 0);
   assert.equal(ui.location.pathname, '/');
+});
+
+const matches = {matches:[
+  {customer_id:'synthetic-card-a',name:'동명 손님',phone_masked:'010-****-0001',redeemed_at:null,stamp_count:1},
+  {customer_id:'synthetic-card-b',name:'동명 손님',phone_masked:'010-****-0002',redeemed_at:null,stamp_count:4}
+],truncated:false,limit:20};
+const matchButton = (ui, n = 0) => ui.element('search-matches').children[n].children[0];
+async function searchMode(ui, mode) {
+  ui.element('search-type').value = mode;
+  await ui.element('search-type').fire('change');
+}
+
+test('unified name search posts privately and homonym selection reads only the selected card ID', async () => {
+  const ui = await open((route, body) => {
+    if (route === 'search' && body.query) return ok(matches);
+    if (route === 'search') return ok({...customer,customer_id:body.customer_id,name:'동명 손님',phone_masked:'010-****-0002'});
+    return normal(route);
+  });
+  await searchMode(ui, 'query');
+  await ui.find('동명 손님');
+  const request = ui.requests.at(-1);
+  assert.equal(request.url, '/api/admin/search');
+  assert.equal(request.opts.method, 'POST');
+  assert.equal(request.opts.headers['X-Admin-CSRF'], session.csrf);
+  assert.deepEqual(request.body, {query:'동명 손님'});
+  assert.equal(ui.element('query').value, '');
+  assert.equal(ui.element('detail').hidden, true);
+  assert.equal(ui.element('search-results').hidden, false);
+  assert.equal(ui.element('search-matches').children.length, 2);
+  assert.match(ui.element('search-summary').textContent, /2명/);
+  assert.equal(matchButton(ui,1).children[1].textContent, '010-****-0002');
+  assert.equal(matchButton(ui,1).children[2].textContent, '카드 ID · synthetic-card-b');
+  await matchButton(ui,1).fire('click');
+  assert.deepEqual(ui.requests.at(-1).body, {customer_id:'synthetic-card-b'});
+  assert.equal(ui.element('card-id').textContent, '카드 ID · synthetic-card-b');
+  assert.equal(ui.element('search-results').hidden, true);
+  assert.equal(ui.element('search-matches').children.length, 0);
+});
+
+test('name mode accepts literal special characters and renders names as text, with a bounded-result notice', async () => {
+  const name = '<img src=x onerror=alert(1)>_%';
+  const ui = await open((route, body) => route === 'search' ?
+    ok({matches:[{...matches.matches[0],name,phone_masked:null}],truncated:true,limit:20}) : normal(route));
+  await searchMode(ui, 'name');
+  ui.element('query').value = name;
+  await ui.element('query').fire('input');
+  assert.equal(ui.element('query').value, name);
+  assert.equal(ui.element('query').type, 'text');
+  await ui.element('search-form').fire('submit');
+  assert.deepEqual(ui.requests.at(-1).body, {name});
+  assert.equal(matchButton(ui).children[0].textContent, name);
+  assert.equal(matchButton(ui).children[0].children.length, 0);
+  assert.equal(matchButton(ui).children[1].textContent, '연락처 미보관');
+  assert.match(ui.element('search-summary').textContent, /좁혀/);
+});
+
+test('unified phone and card queries keep their input intact; explicit phone retains validation and formatting', async () => {
+  const ui = await open(route => route === 'search' ? ok(matches) : normal(route));
+  await searchMode(ui, 'query');
+  await ui.find('+82 10 0000 0001');
+  assert.deepEqual(ui.requests.at(-1).body, {query:'+82 10 0000 0001'});
+  await ui.find('a'.repeat(32));
+  assert.deepEqual(ui.requests.at(-1).body, {query:'a'.repeat(32)});
+  await searchMode(ui, 'phone');
+  assert.equal(ui.element('query').type, 'tel');
+  assert.equal(ui.element('query').inputMode, 'numeric');
+  await ui.find('+82 10 0000 0001');
+  assert.deepEqual(ui.requests.at(-1).body, {phone:'010-0000-0001'});
+  const before = ui.requests.length;
+  await ui.find('010000000011');
+  assert.equal(ui.requests.length, before);
+  assert.equal(ui.element('query').value, '010000000011');
+  assert.match(ui.element('message').textContent, /자릿수/);
+  await searchMode(ui, 'customer_id');
+  await ui.find('b'.repeat(32));
+  assert.deepEqual(ui.requests.at(-1).body, {customer_id:'b'.repeat(32)});
+});
+
+test('empty name results clear old customer information and show a useful empty state', async () => {
+  const ui = await open((route, body) => route === 'search' && body.name ?
+    ok({matches:[],truncated:false,limit:20}) : normal(route));
+  await ui.find('01000000001');
+  await searchMode(ui, 'name');
+  await ui.find('없는 손님');
+  assert.equal(ui.element('detail').hidden, true);
+  assert.equal(ui.element('card-name').textContent, '');
+  assert.equal(ui.element('search-results').hidden, false);
+  assert.equal(ui.element('search-matches').children.length, 0);
+  assert.match(ui.element('search-summary').textContent, /없습니다/);
+});
+
+test('logout scrubs all name matches and detached result buttons cannot query a prior customer', async () => {
+  const ui = await open(route => route === 'search' ? ok(matches) : normal(route));
+  await searchMode(ui, 'name');
+  await ui.find('동명');
+  const oldButton = matchButton(ui);
+  await ui.element('logout').fire('click');
+  const before = ui.requests.length;
+  await oldButton.fire('click');
+  assert.equal(ui.requests.length, before);
+  assert.equal(ui.element('search-results').hidden, true);
+  assert.equal(ui.element('search-summary').textContent, '');
+  assert.equal(ui.element('search-matches').children.length, 0);
+  assert.equal(ui.element('reward-ready').textContent, '—');
+});
+
+test('a late name response cannot repopulate the list after logout or a search-mode reset', async () => {
+  for (const reset of ['logout','mode']) {
+    let finish;
+    const ui = await open(route => route === 'search' ? new Promise(resolve => {finish=resolve;}) : normal(route));
+    await searchMode(ui, 'name');
+    const pending = ui.find('동명');
+    await tick();
+    if (reset === 'logout') await ui.element('logout').fire('click');
+    else await searchMode(ui, 'customer_id');
+    finish(ok(matches));
+    await pending;
+    assert.equal(ui.element('search-results').hidden, true);
+    assert.equal(ui.element('search-matches').children.length, 0);
+  }
+});
+
+test('server time boundary and hidden page both scrub name result lists', async () => {
+  const handler = eventServer('staff', february - 1);
+  const ui = await open((route, body, elapsed) => route === 'search' ? ok(matches) : handler(route, body, elapsed));
+  await searchMode(ui, 'name');
+  await ui.find('동명');
+  await ui.advance(1000);
+  assert.equal(ui.element('search-results').hidden, true);
+  assert.equal(ui.element('search-matches').children.length, 0);
+  await ui.find('동명');
+  await ui.visibility(true);
+  assert.equal(ui.element('search-results').hidden, true);
+  assert.equal(ui.element('search-matches').children.length, 0);
+});
+
+test('dashboard uses new server metrics and refreshes them after a cancellation and manual refresh', async () => {
+  let changed = false, rewarded = false;
+  const ui = await open(route => {
+    if (route === 'stats') return ok({...statistics,today_stamps:changed?0:10,reward_ready:changed?0:1,redeemed:rewarded?1:0});
+    if (route === 'cancel') {changed=true;return ok({ok:true});}
+    return normal(route);
+  });
+  assert.equal(ui.element('today-stamps').textContent, '10개');
+  assert.equal(ui.element('reward-ready').textContent, '1명');
+  await ui.find('01000000001');
+  await action(ui).fire('click');
+  await ui.element('cancel-stamp').fire('click');
+  assert.equal(ui.element('today-stamps').textContent, '0개');
+  assert.equal(ui.element('reward-ready').textContent, '0명');
+  rewarded=true;
+  await ui.element('refresh').fire('click');
+  assert.equal(ui.element('redeemed').textContent, '1건');
+  assert.equal(ui.element('distribution').children.length, 11);
+});
+
+test('manager name search uses the same protected list flow and missing new metric fields never invent zeroes', async () => {
+  const ui = await open(route => {
+    if (route === 'session') return ok(manager);
+    if (route === 'stats') return ok({...statistics,today_stamps:undefined,reward_ready:undefined});
+    if (route === 'search') return ok(matches);
+    return normal(route);
+  });
+  await searchMode(ui, 'name');
+  await ui.find('동명');
+  assert.equal(ui.requests.at(-1).opts.headers['X-Admin-CSRF'],manager.csrf);
+  assert.equal(ui.element('search-matches').children.length,2);
+  assert.equal(ui.element('today-stamps').textContent,'—');
+  assert.equal(ui.element('reward-ready').textContent,'—');
 });

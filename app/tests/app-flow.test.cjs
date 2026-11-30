@@ -4,10 +4,58 @@ const assert = require('node:assert/strict');
 const { openApp, URL_A } = require('./app-harness.cjs');
 
 const profile = { name: '시연 이름', phone: '010-0000-0001' };
+function productionServer(customer = null) {
+  return { customer, phase: 'running', reward_open: true, event: {
+    draft: false, title: 'Fixture winter', cafe_name: 'Fixture store', description: 'Fixture description',
+    starts_at: '2026-11-27T02:57:24+09:00', ends_at: '2027-02-01T00:00:00+09:00',
+    reward_until: '2027-03-01T00:00:00+09:00', reward: 'Fixture reward',
+    products: Array.from({ length: 10 }, (_, i) => ({ id: 'p' + i, name: 'Fixture ' + i }))
+  } };
+}
 function fillProfile(app) {
   app.element('identity-name').value = profile.name;
   app.element('identity-phone').value = profile.phone;
 }
+test('PROD signup, stamp board and reward share publicity dates without changing server schedules', async () => {
+  for (const customer of [null, { count: 0, stamps: {}, status: 'collecting' },
+    { count: 10, stamps: Object.fromEntries(Array.from({ length: 10 }, (_, i) => ['p' + i, 1])), status: 'complete' }]) {
+    const server = productionServer(customer), originalEvent = JSON.stringify(server.event);
+    const app = await openApp({ production: true, server, url: new URL('/', URL_A).href });
+    assert.equal(app.element('event-period').textContent, '행사 기간: 2026.12.01 ~ 2027.01.08');
+    assert.equal(app.element('reward-period').textContent, '보상 수령: 2027.01.31까지 가능');
+    assert.equal(server.event.reward_until, '2027-03-01T00:00:00+09:00');
+    assert.doesNotMatch(app.element('event-period').textContent + app.element('reward-period').textContent,
+      /스탬프 적립/);
+    assert.match(app.element('event-period').title, /안내 기간/);
+    assert.equal(app.element('period-banner').hidden, true);
+    assert.equal(app.element('identity-panel').hidden, Boolean(customer));
+    assert.equal(app.element('collection-panel').hidden, !customer);
+    if (customer?.count === 10) {
+      assert.match(app.element('reward-date').textContent, /보상 수령: 2027\.01\.31까지 가능/);
+      assert.equal(app.element('redeem-button').disabled, false);
+    }
+    assert.equal(JSON.stringify(server.event), originalEvent);
+    assert.equal(app.requests.filter(r => r.method === 'POST').length, 0);
+  }
+});
+
+test('PROD publicity dates do not block a running QR confirmation or bypass an ended server phase', async () => {
+  const server = productionServer({ count: 0, stamps: {}, status: 'collecting' });
+  const app = await openApp({ production: true, server });
+  assert.equal(app.posts('/api/collect').length, 0);
+  assert.equal(app.element('collect-button').disabled, false);
+  await app.click('collect-button');
+  assert.equal(app.posts('/api/collect').length, 1);
+
+  const endedServer = productionServer({ count: 0, stamps: {}, status: 'collecting' });
+  endedServer.phase = 'ended';
+  const ended = await openApp({ production: true, server: endedServer });
+  assert.equal(ended.element('collect-button').disabled, true);
+  await ended.click('collect-button');
+  assert.equal(ended.posts('/api/collect').length, 0);
+  assert.match(ended.element('period-banner').textContent, /적립이 종료/);
+});
+
 test('PROD closed registration offers only named card lookup with no recovery dialogs', async () => {
   const app = await openApp({ production: true, customer: false, registration: 'closed' });
   assert.equal(app.element('identity-title').textContent, '기존 스탬프 찾기');

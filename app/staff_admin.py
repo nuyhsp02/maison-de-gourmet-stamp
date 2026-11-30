@@ -1,5 +1,6 @@
 """Staff-only routes for one Waitress process and one event database."""
 from contextlib import closing, contextmanager
+from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
 import json
@@ -27,6 +28,7 @@ SESSION_SECONDS = 8 * 3600
 PASSWORD_METHOD = "pbkdf2:sha256:1000000"
 ACTOR = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 PASSWORD_HASH = re.compile(re.escape(PASSWORD_METHOD) + r"\$[A-Za-z0-9]{16}\$[0-9a-f]{64}")
+SEARCH_LIMIT = 20
 
 
 def validate_admin_schema(db):
@@ -366,20 +368,29 @@ def install_admin(app, *, dev, get_db, write_transaction, staff_window, phone_lo
     def admin_stats():
         db = get_db()
         session(db, csrf=False)
+        today = datetime.fromtimestamp(time.time(), timezone(timedelta(hours=9)))
+        start = int(today.replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
         rows = db.execute("""
             WITH cards AS (
-                SELECT c.id, c.redeemed_at, COUNT(s.product_id) AS held FROM customers c
+                SELECT c.id, c.redeemed_at, COUNT(s.product_id) AS held,
+                       SUM(CASE WHEN s.collected_at>=? AND s.collected_at<? THEN 1 ELSE 0 END) AS today
+                FROM customers c
                 LEFT JOIN stamps s ON s.customer_id=c.id GROUP BY c.id
             )
-            SELECT held, COUNT(*) AS cards, COUNT(redeemed_at) AS redeemed FROM cards GROUP BY held
-        """)
+            SELECT held, COUNT(*) AS cards, COUNT(redeemed_at) AS redeemed, SUM(today) AS today_stamps
+            FROM cards GROUP BY held
+        """, (start, start + 86400))
         distribution = [0] * (len(products) + 1)
-        redeemed = 0
+        redeemed = today_stamps = reward_ready = 0
         for row in rows:
             distribution[row["held"]] = row["cards"]
             redeemed += row["redeemed"]
+            today_stamps += row["today_stamps"]
+            if row["held"] == len(products):
+                reward_ready += row["cards"] - row["redeemed"]
         return jsonify(cards=sum(distribution), stamps=sum(n * count for n, count in enumerate(distribution)),
-                       redeemed=redeemed, distribution=distribution)
+                       redeemed=redeemed, distribution=distribution,
+                       today_stamps=today_stamps, reward_ready=reward_ready)
 
     def customer_id(data):
         value = data.get("customer_id")
@@ -406,6 +417,48 @@ def install_admin(app, *, dev, get_db, write_transaction, staff_window, phone_lo
         except ValueError:
             raise api_error("정정 감사 기록 구성을 확인해 주세요.", 503, "correction_unavailable") from None
 
+    def masked_phone(value):
+        if value is not None and (not isinstance(value, str) or not re.fullmatch(r"01[016789]-\*{3,4}-[0-9]{4}", value)):
+            raise api_error("연락처 표시 형식을 확인할 수 없습니다.", 503, "contact_unavailable")
+        return value
+
+    def matching_cards(db, data):
+        mode = next(iter(data))
+        query = data[mode]
+        if not isinstance(query, str) or not 1 <= len(query) <= (256 if mode == "query" else 80) or not query.isprintable():
+            raise api_error("이름, 휴대전화번호 또는 카드 ID를 확인해 주세요.")
+        query = query.strip()
+        if not query:
+            raise api_error("검색할 이름, 휴대전화번호 또는 카드 ID를 입력해 주세요.")
+        # Exact card IDs take precedence in the combined field. Explicit name
+        # and phone modes keep numeric names and ambiguous input selectable.
+        if mode == "query" and db.execute("SELECT 1 FROM customers WHERE id=?", (query,)).fetchone():
+            predicate, values = "c.id=?", [query]
+        elif mode == "query" and re.fullmatch(r"[+0-9\s().-]+", query) and any(ch.isdigit() for ch in query):
+            predicate, values = "p.phone_lookup_hmac=?", [phone_lookup(query)]
+        else:
+            if len(query) > 80:
+                raise api_error("이름은 1~80자로 입력해 주세요.")
+            # Treat SQL LIKE metacharacters as literal name characters.
+            escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            predicate, values = "p.display_name LIKE ? ESCAPE '\\'", ["%" + escaped + "%"]
+        mask_column = "contact.phone_masked" if app.contact_enabled else "NULL"
+        contact_join = "LEFT JOIN customer_contacts contact ON contact.customer_id=c.id" if app.contact_enabled else ""
+        rows = db.execute(f"""
+            SELECT c.id, p.display_name, {mask_column} AS phone_masked, c.redeemed_at,
+                   (SELECT COUNT(*) FROM stamps WHERE customer_id=c.id) AS stamp_count
+            FROM customers c LEFT JOIN customer_profiles p ON p.customer_id=c.id
+            {contact_join}
+            WHERE {predicate}
+            ORDER BY CASE WHEN p.display_name=? THEN 0 ELSE 1 END, p.display_name, c.id
+            LIMIT ?
+        """, (*values, query, SEARCH_LIMIT + 1)).fetchall()
+        return jsonify(matches=[dict(customer_id=row["id"], name=row["display_name"],
+                                     phone_masked=masked_phone(row["phone_masked"]),
+                                     redeemed_at=row["redeemed_at"], stamp_count=row["stamp_count"])
+                                for row in rows[:SEARCH_LIMIT]],
+                       truncated=len(rows) > SEARCH_LIMIT, limit=SEARCH_LIMIT)
+
     @app.post("/api/admin/search")
     def admin_search():
         db = get_db()
@@ -415,8 +468,10 @@ def install_admin(app, *, dev, get_db, write_transaction, staff_window, phone_lo
             predicate, value = "p.phone_lookup_hmac=?", phone_lookup(data["phone"])
         elif set(data) == {"customer_id"}:
             predicate, value = "c.id=?", customer_id(data)
+        elif set(data) in ({"query"}, {"name"}):
+            return matching_cards(db, data)
         else:
-            raise api_error("카드 ID 또는 휴대전화번호 한 가지를 입력해 주세요.")
+            raise api_error("이름, 휴대전화번호 또는 카드 ID 한 가지를 입력해 주세요.")
         # One SELECT gives the profile, redemption and all ten products one read snapshot.
         mask_column = "contact.phone_masked" if app.contact_enabled else "NULL"
         contact_join = "LEFT JOIN customer_contacts contact ON contact.customer_id=c.id" if app.contact_enabled else ""
@@ -436,9 +491,7 @@ def install_admin(app, *, dev, get_db, write_transaction, staff_window, phone_lo
         by_product = {row["product_id"]: row for row in rows}
         stamps = [dict(product_id=pid, name=name, collected_at=by_product[pid]["collected_at"],
                        revision=by_product[pid]["revision"]) for pid, name in products.items()]
-        mask = rows[0]["phone_masked"]
-        if mask is not None and (not isinstance(mask, str) or not re.fullmatch(r"01[016789]-\*{3,4}-[0-9]{4}", mask)):
-            raise api_error("연락처 표시 형식을 확인할 수 없습니다.", 503, "contact_unavailable")
+        mask = masked_phone(rows[0]["phone_masked"])
         current_period, _ = staff_window(time.time())
         held = sum(stamp["collected_at"] is not None for stamp in stamps)
         unredeemed = rows[0]["redeemed_at"] is None

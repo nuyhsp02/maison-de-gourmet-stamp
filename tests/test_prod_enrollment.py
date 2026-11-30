@@ -105,7 +105,8 @@ def test_pinned_confirmation_matches_page_api_and_record(tmp_path, monkeypatch, 
     monkeypatch.setattr(prod.application.time, "time", lambda: now)
     page = client.get("/", base_url=ORIGIN).text
     assert page.count('type="checkbox"') == 1 and label in page
-    assert 'id="registration-policy" class="help" open' in page
+    assert 'id="registration-policy" class="help">' in page
+    assert '<summary>개인정보 수집·이용 안내</summary>' in page
     terms = ("Fixture store", "이름, 휴대전화번호", "Synthetic purpose", "Fixture retention",
              "Fixture refusal terms", "Fixture withdrawal procedure", "Fixture help desk")
     assert all(page.index(term) < page.index('id="identity-name"') for term in terms)

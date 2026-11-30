@@ -7,6 +7,9 @@
   // Presentation only: preserve event.json and all product/session/API settings.
   const BRAND = Object.freeze({ name: 'Maison de Gourmet', title: 'Winter Collection',
     description: '열 가지 겨울의 맛을 모아, 나만의 트리를 완성해 보세요.' });
+  // Store-approved publicity dates only. API phase and action permissions remain authoritative.
+  const PROD_EVENT_PERIOD = '행사 기간: 2026.12.01 ~ 2027.01.08';
+  const PROD_REWARD_PERIOD = '보상 수령: 2027.01.31까지 가능';
   const icons = new Set(['cup', 'cream', 'tea', 'glass', 'bean', 'bread', 'cake', 'cookie', 'bag']);
   let state, pendingId = null, busy = false, toastTimer;
   let findingCard = false, phoneRegistered = false, reviewingRegistration = false;
@@ -231,8 +234,14 @@
     $('event-title').textContent = brand.title;
     $('event-description').textContent = brand.description;
     $('demo-banner').hidden = !e.draft;
-    $('event-period').textContent = e.draft ? '겨울 시즌 한정 · 일정 확정 예정' : `${eventDate(e.starts_at)} — ${eventDate(e.ends_at)} (종료 시각 전까지)`;
-    if (!e.draft) $('event-period').title = `${e.starts_at} ~ ${e.ends_at} (종료 시각 미포함)`;
+    if (production && !e.draft) {
+      $('event-period').textContent = PROD_EVENT_PERIOD;
+      $('event-period').title = '행사 안내 기간이며 가입·적립 가능 기간과 다릅니다.';
+      $('reward-period').textContent = PROD_REWARD_PERIOD;
+    } else {
+      $('event-period').textContent = e.draft ? '겨울 시즌 한정 · 일정 확정 예정' : `${eventDate(e.starts_at)} — ${eventDate(e.ends_at)} (종료 시각 전까지)`;
+      if (!e.draft) $('event-period').title = `${e.starts_at} ~ ${e.ends_at} (종료 시각 미포함)`;
+    }
     $('browser-warning').hidden = !/KAKAOTALK|Instagram|FBAN|FBAV|Line\/|NAVER|; wv\)/i.test(navigator.userAgent);
     $('period-banner').hidden = !['upcoming', 'ended'].includes(state.phase);
     $('period-banner').textContent = state.phase === 'upcoming' ? '아직 시작 전이에요. 이벤트 시작 후 스탬프를 모을 수 있어요.' : '스탬프 적립이 종료되었어요. 모은 기록은 계속 볼 수 있어요.';
@@ -255,7 +264,9 @@
       const redeemed = c.status === 'redeemed';
       $('reward-title').textContent = redeemed ? '겨울 선물을 받았어요' : '트리 완성 · 선물 지급 대기';
       $('reward-description').textContent = redeemed ? '함께한 겨울을 기억할게요. 완성한 트리는 그대로 남아요.' : e.reward;
-      $('reward-date').textContent = redeemed ? '지급 완료 · ' + dateTime(c.redeemed_at) : e.draft ? '직원에게 이 화면을 보여주세요.' : '직원에게 이 화면을 보여주세요. 지급 마감: ' + new Date(e.reward_until).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' });
+      $('reward-date').textContent = redeemed ? '지급 완료 · ' + dateTime(c.redeemed_at) : e.draft ? '직원에게 이 화면을 보여주세요.' : production ?
+        `직원에게 이 화면을 보여주세요. ${PROD_REWARD_PERIOD}` :
+        '직원에게 이 화면을 보여주세요. 지급 마감: ' + new Date(e.reward_until).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' });
       $('redeem-button').hidden = redeemed || !state.reward_open;
       $('redeem-button').disabled = busy || redeemed || !state.reward_open;
       if (redeemed) $('redeem-error').textContent = '';

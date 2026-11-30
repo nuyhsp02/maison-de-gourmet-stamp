@@ -8,13 +8,13 @@
   <meta name="description" content="{{ event.description if production else 'Maison de Gourmet · 열 가지 맛으로 완성하는 크리스마스트리 스탬프 컬렉션' }}">
   <title>{% if production %}{{ event.title }} · {{ event.cafe_name }}{% else %}Winter Collection · Maison de Gourmet{% endif %}</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/static/style.css?v={{ 'catalog-photos-1' if production else 'stamp-ui-1' }}">
+  <link rel="stylesheet" href="/static/style.css?v={{ 'customer-period-1' if production else 'stamp-ui-1' }}">
   {% if production %}<script src="/static/privacy-screen.js" data-remaining-ms="{{ privacy_remaining_ms }}" defer></script>{% endif %}
   <script src="/static/vendor/jsQR.js" defer></script>
   <script src="/static/collection-core.js?v=confirm-1" defer></script>
   {% if not production %}<script src="/static/stamp-art.js" defer></script>{% endif %}
   <script src="/static/phone-input.js?v=contact-1" defer></script>
-  <script src="/static/app.js?v={{ 'prod-notice-2' if production else 'contact-1' }}" defer></script>
+  <script src="/static/app.js?v={{ 'customer-period-1' if production else 'contact-1' }}" defer></script>
 </head>
 <body{% if production %} hidden data-environment="production"{% if prod_stamp_art %} data-stamp-art="approved"{% endif %}{% endif %}>
   <svg class="svg-defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -52,7 +52,10 @@
           <div class="eyebrow">CHRISTMAS TREE STAMP COLLECTION</div>
           <h1 id="event-title">Winter Collection</h1>
           <p id="event-description" class="intro-copy">열 가지 겨울의 맛을 모아, 나만의 트리를 완성해 보세요.</p>
-          <div class="event-meta"><p id="event-period"></p></div>
+          <div class="event-meta">
+            <p id="event-period"></p>
+            <p id="reward-period"{% if not production %} hidden{% endif %}></p>
+          </div>
           <div class="paper-note"><svg aria-hidden="true"><use href="#winter-star"/></svg><p>{% if production %}{{ event.reward }}{% else %}당신의 겨울에, 작은 선물 하나.<br>취향을 모을수록 트리가 빛나요.{% endif %}</p></div>
           <div class="how-it-works">
             <p class="small-heading">작은 겨울을 모으는 방법</p>
@@ -68,7 +71,7 @@
           {% set detailed_notice = production and policy and policy.format == 'prod-registration-policy-v2' %}
           <form data-notice-version="{{ notice_version }}" data-confirmation="{{ policy.confirmation if detailed_notice else 'acknowledgement' }}" data-registration="{{ ('production' if production else 'synthetic') if registration_open else 'closed' }}" id="identity-form" method="post" autocomplete="off">
             {% if detailed_notice %}
-            <details id="registration-policy" class="help" open>
+            <details id="registration-policy" class="help">
               <summary>개인정보 수집·이용 안내</summary>
               <p class="policy-text">{{ policy.notice_text }}</p>
               <p>개인정보처리자 · {{ policy.controller }}</p>
@@ -88,7 +91,7 @@
             <p id="phone-help" class="fine-print">숫자만 입력해 주세요. 하이픈은 자동으로 입력됩니다.</p>
             <div id="registration-notice">
               {% if not detailed_notice %}
-              <details class="help">
+              <details id="registration-policy" class="help">
                 <summary>개인정보 처리 안내 보기</summary>
                 {% if production %}
                 {% if policy %}

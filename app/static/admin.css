@@ -15,9 +15,11 @@
 .page-title,.detail-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:16px; }
 .overview,.lookup,.card-detail { padding:20px 24px; border:1px solid var(--mint-line); border-radius:12px; background:var(--card); }
 .lookup,.card-detail { margin-top:16px; }
-.metrics { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin:0 0 20px; padding:0 0 20px; border-bottom:1px solid var(--line); }
+.metrics { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; margin:0 0 12px; padding:0 0 20px; border-bottom:1px solid var(--line); }
 .metrics>div+div { border-left:1px solid var(--line); padding-left:18px; }
 .metrics dt,.axis-label,.axis-caption,.card-id { color:var(--muted); }
+.metrics dt { overflow-wrap:anywhere; }
+.metrics-help { margin-bottom:20px; color:var(--muted); font-size:12px; }
 .metrics dd { margin:4px 0 0; font:normal clamp(23px,4vw,36px)/1.2 var(--serif); }
 .axis-label,.axis-caption { font-size:11px; }
 .axis-label { margin-top:10px; }
@@ -30,6 +32,14 @@
 .axis-caption,.axis-label,.card-id,.card-state { line-height:1.45; }
 #search-form { display:grid; grid-template-columns:145px minmax(0,1fr) auto; gap:10px; align-items:end; margin-top:14px; }
 .field { display:grid; gap:4px; min-width:0; font-weight:550; }
+.search-results { margin-top:18px; border-top:1px solid var(--line); padding-top:14px; }
+.search-results h3 { margin:0 0 4px; font-size:15px; }
+#search-summary { color:var(--muted); font-size:13px; }
+#search-matches { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; list-style:none; margin:12px 0 0; padding:0; }
+.admin .search-match { display:grid; width:100%; gap:3px; padding:12px; text-align:left; color:var(--ink); background:transparent; border:1px solid var(--mint-line); overflow-wrap:anywhere; }
+.search-match:hover:not(:disabled) { background:var(--paper); }
+.search-match>span { font-size:13px; }
+.admin select:focus-visible { outline:3px solid var(--red); outline-offset:4px; }
 .detail-heading { margin-bottom:6px; }
 .detail-heading>div { min-width:0; }
 .detail-heading h2,.card-id { overflow-wrap:anywhere; }
@@ -55,8 +65,11 @@
   .admin main { padding:20px 12px 54px; }
   .overview,.lookup,.card-detail { padding:16px 12px; }
   #search-form { grid-template-columns:1fr; }
-  .metrics { gap:6px; }
-  .metrics>div+div { padding-left:8px; }
+  .metrics { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+  .metrics>div+div { border-left:0; padding-left:0; }
+  .metrics>div:nth-child(even) { border-left:1px solid var(--line); padding-left:12px; }
+  .metrics>div:nth-child(n+3) { border-top:1px solid var(--line); padding-top:12px; }
   .metrics dt { font-size:12px; }
+  #search-matches { grid-template-columns:minmax(0,1fr); }
   .admin td { font-size:13px; }
 }

@@ -15,6 +15,15 @@
   const pollMs = 30_000;
   let period = '', cardId = '', policyVersion = 0, pollTimer, boundaryTimer, checkQueued = false;
   let resumeCard = null, permissionsUntil = 0;
+  let matchButtons = [], lookupVersion = 0;
+
+  function clearMatches() {
+    lookupVersion++;
+    matchButtons = [];
+    el('search-results').hidden = true;
+    el('search-summary').textContent = '';
+    el('search-matches').replaceChildren();
+  }
 
   function resetCorrection() {
     correctionStamp = reviewed = null;
@@ -30,6 +39,7 @@
     selected = null;
   }
   function clearCard(keepId = false) {
+    clearMatches();
     clearSelection();
     if (!keepId) cardId = '';
     el('detail').hidden = true;
@@ -38,7 +48,7 @@
     card = null;
   }
   function clearStats() {
-    for (const id of ['cards', 'stamps', 'redeemed']) el(id).textContent = '—';
+    for (const id of ['cards', 'today-stamps', 'reward-ready', 'redeemed']) el(id).textContent = '—';
     el('distribution').replaceChildren();
   }
   function controls(busy, preserveInput = false) {
@@ -47,6 +57,7 @@
       el(id).disabled = busy;
     }
     el('query').disabled = busy && !preserveInput;
+    for (const button of matchButtons) button.disabled = busy;
   }
   function invalidatePolicy() {
     policyVersion++;
@@ -126,9 +137,10 @@
   async function stats() {
     clearStats();
     const data = await request('stats');
-    el('cards').textContent = number(data.cards) + '장';
-    el('stamps').textContent = number(data.stamps) + '개';
-    el('redeemed').textContent = number(data.redeemed) + '장';
+    el('cards').textContent = number(data.cards) + '명';
+    el('today-stamps').textContent = Number.isSafeInteger(data.today_stamps) ? number(data.today_stamps) + '개' : '—';
+    el('reward-ready').textContent = Number.isSafeInteger(data.reward_ready) ? number(data.reward_ready) + '명' : '—';
+    el('redeemed').textContent = number(data.redeemed) + '건';
     const max = Math.max(1, ...data.distribution);
     data.distribution.forEach((count, i) => {
       const item = element('li', '');
@@ -221,8 +233,14 @@
   async function lookup(body, revalidating = false) {
     const version = policyVersion;
     clearCard();
+    const readingVersion = lookupVersion;
     cardId = body.customer_id || '';
     const result = await request('search', body);
+    if (Array.isArray(result.matches)) {
+      if (version !== policyVersion || readingVersion !== lookupVersion || !period) return;
+      showMatches(result);
+      return;
+    }
     cardId = result.customer_id;
     // A delayed read can straddle the deadline. Keep only the ID for a fresh lookup.
     if (version !== policyVersion || !period) return;
@@ -268,6 +286,33 @@
       el('product-rows').append(row);
     }
     el('detail').hidden = false;
+  }
+  function showMatches(result) {
+    const version = lookupVersion;
+    const count = result.matches.length;
+    el('search-summary').textContent = result.truncated ?
+      '검색 결과 중 ' + number(count) + '명을 표시합니다. 이름을 더 입력하거나 전화번호·카드 ID로 좁혀 주세요.' :
+      count ? number(count) + '명이 검색되었습니다. 이름·연락처·카드 ID를 확인한 뒤 선택해 주세요.' :
+        '일치하는 고객이 없습니다. 검색 기준과 입력값을 확인해 주세요.';
+    for (const match of result.matches) {
+      const item = element('li', ''), button = element('button', '');
+      button.type = 'button';
+      button.className = 'search-match';
+      button.disabled = pending;
+      const name = element('strong', match.name || '기존 익명 카드');
+      const phone = element('span', match.phone_masked || '연락처 미보관');
+      const id = element('span', '카드 ID · ' + match.customer_id);
+      id.className = 'card-id';
+      button.append(name, phone, id);
+      button.addEventListener('click', () => {
+        if (!csrf || version !== lookupVersion || el('search-results').hidden) return;
+        return run(async () => { await lookup({customer_id:match.customer_id}); });
+      });
+      matchButtons.push(button);
+      item.append(button);
+      el('search-matches').append(item);
+    }
+    el('search-results').hidden = false;
   }
   function applySession(session, started) {
     const now = session.server_now, next = session.next_transition_at;
@@ -402,12 +447,22 @@
     if (csrf) await stats();
   }));
   window.MaisonPhone.bind(el('query'));
-  el('search-type').addEventListener('change', () => {
-    const phone = el('search-type').value === 'phone';
-    el('query-label').textContent = phone ? '휴대전화번호 전체' : '카드 ID 전체';
+  function configureSearch() {
+    const type = el('search-type').value;
+    const phone = type === 'phone';
+    const labels = {query:'이름 · 휴대전화번호 · 카드 ID', name:'고객 이름 전체 또는 일부',
+      phone:'휴대전화번호 전체', customer_id:'카드 ID 전체'};
+    const hints = {query:'이름은 일부만 입력해도 됩니다. 전화번호와 카드 ID는 전체를 입력해 주세요.',
+      name:'동명이인은 마스킹된 연락처와 카드 ID로 구분해 주세요.',
+      phone:'숫자만 입력해 주세요. 하이픈은 자동으로 입력됩니다.',
+      customer_id:'고객 화면의 카드 ID 전체를 입력해 주세요.'};
+    el('query-label').textContent = labels[type];
     el('query').type = phone ? 'tel' : 'text';
     el('query').inputMode = phone ? 'numeric' : 'text';
-    el('query-help').hidden = !phone;
+    el('query-help').textContent = hints[type];
+  }
+  el('search-type').addEventListener('change', () => {
+    configureSearch();
     el('query').value = '';
     clearCard();
     notice('');
@@ -500,6 +555,7 @@
     else restore();
   });
   window.addEventListener('focus', () => { if (csrf) recheck(); });
+  configureSearch();
   lock();
   restore();
 })();

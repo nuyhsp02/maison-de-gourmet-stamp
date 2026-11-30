@@ -213,7 +213,9 @@ def test_password_rotation_and_restart_require_fresh_admin_login(site, credentia
         assert updated not in dump and credentials[0] not in dump and credentials[1] not in dump
 
 
-def test_search_by_id_and_normalized_phone_and_distribution_include_legacy_cards(site, staff):
+def test_search_by_id_and_normalized_phone_and_distribution_include_legacy_cards(site, staff, monkeypatch):
+    now = int(time.time())
+    monkeypatch.setattr(time, 'time', lambda: now)
     visitor, card_id = register_card(site)
     item_keys = products(site)
     for key in list(item_keys.values())[:2]:
@@ -227,7 +229,8 @@ def test_search_by_id_and_normalized_phone_and_distribution_include_legacy_cards
         lookup = db.execute('SELECT phone_lookup_hmac FROM customer_profiles WHERE customer_id=?', (card_id,)).fetchone()[0]
     stats = get(staff[0], 'stats')
     assert stats.status_code == 200
-    assert stats.json == {'cards': 3, 'stamps': 12, 'redeemed': 1, 'distribution': [1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1]}
+    assert stats.json == {'cards': 3, 'stamps': 12, 'redeemed': 1, 'distribution': [1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1],
+                          'today_stamps': 12, 'reward_ready': 0}
     details = search(staff, {'phone': '+82 10 0000 0074'})
     assert details == search(staff, {'customer_id': card_id})
     assert set(details) == {'customer_id', 'name', 'phone_masked', 'redeemed_at', 'stamps',
@@ -462,6 +465,8 @@ def test_http_only_authorized_detail_contains_name_and_access_logs_omit_personal
         headers.update({'Cookie': cookie.split(';', 1)[0], 'X-Admin-CSRF': auth['csrf']})
         status, detail, _ = request(PREFIX + 'search', {'phone': PHONE})
         assert status == 200 and detail['name'] == NAME
+        status, matches, _ = request(PREFIX + 'search', {'query': NAME})
+        assert status == 200 and matches['matches'][0]['customer_id'] == card_id
         status, totals, _ = request(PREFIX + 'stats')
         assert status == 200 and NAME not in str(totals) and card_id not in str(totals)
         assert request(PREFIX + 'logout', {})[0] == 200
@@ -816,3 +821,149 @@ def test_session_clock_has_no_scheduled_transition_for_draft(site, staff):
     body = get(staff[0], 'session').json
     assert body['period'] == 'collection' and body['next_transition_at'] is None
     assert body['server_now'] < body['expires_at']
+
+
+def seed_named_cards(site, names):
+    """Synthetic search fixtures, with no stored contact unless separately registered."""
+    ids = [f'name-fixture-{i:03d}' for i in range(len(names))]
+    with closing(connect_db(site.config['DATABASE'])) as db, db:
+        db.executemany('INSERT INTO customers(id,created_at) VALUES (?,?)', [(cid, 1) for cid in ids])
+        db.executemany('INSERT INTO customer_profiles VALUES (?,?,?,?,?)',
+                       [(cid, name, 'synthetic-name-hmac-' + cid, 'synthetic-contact-v1', 1)
+                        for cid, name in zip(ids, names)])
+    return ids
+
+
+def test_name_search_exact_matches_first_homonyms_and_literal_partial(site, staff):
+    names = ['김모형 손님', '김모형', '김모형', '김%모형', '김_모형', '김\\모형', "O'Connor", '2026']
+    ids = seed_named_cards(site, names)
+    with closing(connect_db(site.config['DATABASE'])) as db:
+        before = list(db.iterdump())
+    result = search(staff, {'name': '김모형'})
+    assert [r['customer_id'] for r in result['matches']] == [ids[1], ids[2], ids[0]]
+    assert result['truncated'] is False and result['limit'] == 20
+    for row in result['matches']:
+        assert set(row) == {'customer_id', 'name', 'phone_masked', 'redeemed_at', 'stamp_count'}
+        assert row['phone_masked'] is None and row['stamp_count'] == 0
+    assert search(staff, {'query': '  김모형  '}) == result
+    for query, expected in [('%', ids[3]), ('_', ids[4]), ('\\', ids[5]), ("O'Connor", ids[6]), ('2026', ids[7])]:
+        response = search(staff, {'name': query})
+        assert [x['customer_id'] for x in response['matches']] == [expected]
+    assert search(staff, {'query': "' OR 1=1 --"})['matches'] == []
+    with closing(connect_db(site.config['DATABASE'])) as db:
+        assert list(db.iterdump()) == before
+
+
+def test_name_search_caps_results_and_reports_more_without_total_disclosure(site, staff):
+    seed_named_cards(site, ['합성 동명'] * 23)
+    response = search(staff, {'name': '합성'})
+    assert len(response['matches']) == response['limit'] == 20
+    assert response['truncated'] is True and 'total' not in response
+    assert [r['customer_id'] for r in response['matches']] == [f'name-fixture-{i:03d}' for i in range(20)]
+    assert search(staff, {'query': '없는 합성 이름'}) == {'matches': [], 'truncated': False, 'limit': 20}
+
+
+@pytest.mark.parametrize('query', [PHONE, '01000000074', '+82 10 0000 0074'])
+def test_combined_phone_search_preserves_lookup_and_masking(site, staff, query):
+    visitor, card_id = register_card(site)
+    visitor.collect(next(iter(products(site).values())))
+    response = search(staff, {'query': query})
+    assert response['matches'] == [{'customer_id': card_id, 'name': NAME,
+                                    'phone_masked': '010-****-0074', 'redeemed_at': None, 'stamp_count': 1}]
+    assert response == search(staff, {'query': card_id})
+    assert search(staff, {'customer_id': card_id}) == search(staff, {'phone': query})
+    serialized = json.dumps(response)
+    for secret in (PHONE, '01000000074', *products(site).values()):
+        assert secret not in serialized
+
+
+@pytest.mark.parametrize('payload', [
+    {'name': ''}, {'name': '   '}, {'name': 'n' * 81}, {'name': '\n모형'}, {'name': 123},
+    {'query': []}, {'query': 'x' * 257}, {'query': '010123456789'}, {'query': '010.1234.5678'},
+    {'name': NAME, 'limit': 200}, {'query': NAME, 'phone': PHONE}, {'query': NAME, 'role': 'admin'},
+])
+def test_name_and_combined_search_reject_invalid_shape_and_do_not_echo_input(site, staff, payload):
+    response = post(staff[0], 'search', payload, staff[1])
+    assert response.status_code == 400
+    assert set(response.json) == {'error', 'code'}
+    assert NAME not in response.text and PHONE not in response.text
+
+
+def test_name_search_requires_staff_session_and_csrf_and_manager_can_read(site, staff, manager_credentials):
+    from staff_admin import write_staff_password
+    seed_named_cards(site, ['권한 합성'])
+    assert post(site.test_client(), 'search', {'name': '권한'}).status_code == 401
+    assert post(staff[0], 'search', {'name': '권한'}, '').status_code == 403
+    write_staff_password(site.config['DATABASE'], MANAGER, manager_credentials, role='admin')
+    manager = manager_session(site, manager_credentials)
+    assert search(staff, {'name': '권한'}) == search(manager, {'name': '권한'})
+    assert get(staff[0], 'stats').json == get(manager[0], 'stats').json
+
+
+def test_name_search_rejects_corrupt_unmasked_contact_instead_of_disclosing_it(site, staff):
+    _, card_id = register_card(site)
+    with closing(connect_db(site.config['DATABASE'])) as db, db:
+        db.execute('UPDATE customer_contacts SET phone_masked=? WHERE customer_id=?', (PHONE, card_id))
+    response = post(staff[0], 'search', {'name': NAME}, staff[1])
+    assert response.status_code == 503 and response.json['code'] == 'contact_unavailable'
+    assert PHONE not in response.text
+
+
+def test_dashboard_uses_valid_stamps_and_reward_state_through_cancel_recollect_and_redeem(site, credentials, monkeypatch):
+    now = int(datetime.fromisoformat('2027-01-31T12:00:00+09:00').timestamp())
+    monkeypatch.setattr(time, 'time', lambda: now)
+    client = site.test_client()
+    operator = client, login(client, credentials[0])
+    assert get(client, 'stats').json == {'cards': 0, 'stamps': 0, 'redeemed': 0,
+        'today_stamps': 0, 'reward_ready': 0, 'distribution': [0] * 11}
+    owner, card_id = register_card(site)
+    items = products(site)
+    for key in items.values():
+        assert owner.collect(key)['added']
+    complete = get(client, 'stats').json
+    assert (complete['cards'], complete['today_stamps'], complete['reward_ready'], complete['redeemed']) == (1, 10, 1, 0)
+    first_id, first_key = next(iter(items.items()))
+    assert not owner.collect(first_key)['added']
+    assert get(client, 'stats').json == complete
+    assert cancel(operator, cancellation(operator, card_id, first_id)).status_code == 200
+    incomplete = get(client, 'stats').json
+    assert incomplete['today_stamps'] == incomplete['stamps'] == 9 and incomplete['reward_ready'] == 0
+    assert owner.collect(first_key)['added']
+    assert get(client, 'stats').json == complete
+    assert owner.post('/api/redeem', {'confirm_received': True}).status_code == 200
+    redeemed = get(client, 'stats').json
+    assert (redeemed['cards'], redeemed['today_stamps'], redeemed['reward_ready'], redeemed['redeemed']) == (1, 10, 0, 1)
+    assert owner.post('/api/redeem', {'confirm_received': True}).status_code == 200
+    assert cancel(operator, cancellation(operator, card_id, first_id)).status_code == 409
+    assert get(client, 'stats').json == redeemed
+
+
+@pytest.mark.parametrize('server_timezone', ['UTC', 'America/Los_Angeles'])
+def test_today_stats_use_kst_half_open_day_and_update_at_midnight(site, credentials, monkeypatch, server_timezone):
+    start = int(datetime.fromisoformat('2027-01-31T00:00:00+09:00').timestamp())
+    now = [start + 86399]
+    monkeypatch.setattr(time, 'time', lambda: now[0])
+    previous_timezone = os.environ.get('TZ')
+    monkeypatch.setenv('TZ', server_timezone)
+    if hasattr(time, 'tzset'):
+        time.tzset()
+    try:
+        client = site.test_client()
+        login(client, credentials[0])
+        with closing(connect_db(site.config['DATABASE'])) as db, db:
+            db.execute("INSERT INTO customers(id,created_at) VALUES ('day-boundary-fixture', ?)", (start - 1,))
+            for pid, when in zip(products(site), [start - 1, start, start + 86399, start + 86400]):
+                db.execute('INSERT INTO stamps VALUES (?,?,?)', ('day-boundary-fixture', pid, when))
+        yesterday = get(client, 'stats').json
+        assert yesterday['today_stamps'] == 2 and yesterday['stamps'] == 4
+        now[0] = start + 86400
+        today = get(client, 'stats').json
+        assert today['today_stamps'] == 1 and today['stamps'] == 4
+        assert today['cards'] == 1 and today['reward_ready'] == today['redeemed'] == 0
+    finally:
+        if previous_timezone is None:
+            os.environ.pop('TZ', None)
+        else:
+            os.environ['TZ'] = previous_timezone
+        if hasattr(time, 'tzset'):
+            time.tzset()
