@@ -1,5 +1,7 @@
 # Maison de Gourmet V1.4 — Windows 운영 패키지
 
+이 문서는 기존 Windows 패키지의 절차와 당시 검증 범위를 보존합니다. 현재 Lightsail PROD는 [PROD 실행 절차](docs/PROD_RUNTIME.md)와 [운영 소스·인수 기록](docs/devlog/DEV-024-production-source-handoff.md)을 사용합니다. 아래 초기 설치 절차로 기존 PROD를 재설치하지 않습니다.
+
 기존 V1.3 Flask + Waitress + SQLite 앱을 그대로 포함한 Windows 10 운영 준비 패키지입니다. 초기 V1.4 패키지의 앱 40개 파일은 원본 V1.3 ZIP과 동일했습니다. GitHub 공개 버전은 Windows CI에서 확인한 DB 파일 잠금 문제를 해결하기 위해 app.py의 초기화 연결 종료와 단일 프로세스 쓰기 요청 조정을 보완했습니다. UI·API·스키마·QR 키 생성 방식은 변경하지 않았습니다. 기존 실제 DB·운영 설정·인증서·토큰은 이 패키지에 포함하지 않습니다.
 
 **Windows 실기기 실행, 실제 도메인 공개, Cloudflare 연결은 수행하지 않았습니다.** 제공된 Windows 검증표를 통과한 후 카페 운영에 사용하세요. 설치 프로그램도 준비 상태에서는 DB나 서비스를 실행하지 않습니다.

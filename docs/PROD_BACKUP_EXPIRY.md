@@ -2,14 +2,18 @@
 
 기존 Lightsail이 일상 백업을 만들고 지정한 외부 저장소에 보낸다. 보유 기한은 **원본 생성 시각 + 14일과 2027-03-31 00:00 KST 중 이른 시각**이다. 전송 재시도나 복원 장치로의 복사는 기산점을 연장하지 않는다. 고객·직원 서비스는 이 전송의 성공을 기다리지 않는다. [결정 이력](decisions/ADR-012-prod-privacy-erasure.md) · [현재 결정](decisions/ADR-013-single-server-privacy.md) · [서비스 인수](PROD_RUNTIME.md)
 
-## 설치 전에 정할 보관처
+## 현재 인수 상태
+
+실제 자동 수신·지정 백업 격리 복원과 임시 권한 회수는 [DEV-024](devlog/DEV-024-production-source-handoff.md)에 범위를 구분해 기록했다. 아래는 계속 유지할 절차이며 모두 이번에 다시 실행한 결과가 아니다. 별도 오프라인 키 복구본을 요구한 초기 ADR-014 이후, 사용자는 용도별 암호화 키의 지정 FileVault Mac 단독 보관 위험을 수용했다. 동일 Mac의 사본은 독립 복구본이 아니다. 향후 고객 자료 복원은 해당 회차의 신원·MFA 근거·대상 버전·승인을 다시 확인한다.
+
+## 보관처와 인수 증거
 
 | 위치 | 소유자와 용도 | 인수할 증거 |
 |---|---|---|
 | Lightsail | PROD 상태 디렉터리, 로컬 마감 기록과 전송 기록, 임시 작업 공간. CMS 암호화에는 수신 공개 인증서를 사용한다. AWS 서명용 클라이언트 키는 백업 전송 계정만 읽을 수 있는 별도 경로에 둔다. | 대상 인스턴스·승인 지문, 시간 동기화, 용량, 생성·재시도·만료 및 재부팅 |
 | 외부 데이터 버킷 | 비공개 버전 관리 S3에 행사·인스턴스별 CMS 암호문 저장 | 소유 계정, 버전 ID, SHA-256, 크기, 삭제 후 전 버전 재조회 |
 | 외부 증거 버킷 | 암호문과 분리한 수신·만료 영수증, 승인 원본과 익명 파기 상태. 백업 작업에는 증거 삭제 권한을 부여하지 않는다. | 서버 밖 책임자가 보관한 정책 지문, 객체 버전, 삭제·복원 검토 기록 |
-| 지정 Mac | 암호화된 복호화 키 및 별도 복구 사본, 필요할 때만 복원 후보 검증·운영자 조회 | FileVault, 키 복구 훈련, 승인 서명 검증, 수동 복원 사본 목록과 폐기 영수증 |
+| 지정 Mac | 용도별 암호화 개인키, 필요할 때만 복원 후보 검증·운영자 조회. 외장·클라우드 독립 복구본은 미보유 | FileVault, 사용자 위험 수용, 일회 승인 서명·수동 복원 및 정리 영수증. Mac·키 암호 분실 시 복구 불가능한 범위 확인 |
 | 수동 확인 보관처 | 이전 DB·복원·격리·임시 사본, 기기 백업, 휴지통, 복제·내보내기, 디스크와 공유 서버 이미지 | 각 보관처의 담당자, 처분 권한, 재열거 결과. 조사하지 못한 보관처는 미결로 둔다. |
 
 ### 서버 설정
@@ -34,7 +38,7 @@
 ### 수동 복원과 종료 후 조사
 
 1. 승인 책임자가 외부 수신 원본·실제 버전·암호문 지문과 마지막 생명주기 증거·정책·삭제 영수증을 독립적으로 대조한다. 승인 주체와 복원 장치 책임자를 정한다. 감사자료 처분 권한, 재발견 사본, 미결 보관처에는 별도 판단이 필요하다.
-2. FileVault Mac에 방금 승인된 행사와 격리 목적지를 준비한다. 복원자와 별도로 관리하는 서명키의 Ed25519 공개키 DER를 `/etc/maison-restore/approver.der`에 설치한다. 관리자 소유이며 일반 운영자가 교체할 수 없어야 한다. 백업 복호화 키와 승인 서명키의 용도를 분리한다. 신규 복원대장의 첫 설정은 `prod_restore_approval.py init-register --register <새 경로> --lifecycle-policy <승인본> --policy-sha256 <별도 지문>`이다. 발급된 32자리 `register_id`를 서명 요청에 포함해 저장소를 새로 만든 뒤 승인을 재사용하는 경우를 차단한다. 대장을 보존하고 `MAISON_PROD_RESTORE_REGISTER`와 Mac 전용 보관 루트를 설정한다. 기존 승인 대장을 초기화해 복원 이력을 복구하지 않는다. [복원 승인 상세](../deploy/linux/prod_restore_approval.py)
+2. FileVault Mac에 방금 승인된 행사와 격리 목적지를 준비한다. 복호화 키와 용도를 분리해 관리하는 승인 서명키의 Ed25519 공개키 DER를 `/etc/maison-restore/approver.der`에 설치한다. 관리자 소유이며 일반 운영자가 교체할 수 없어야 한다. 백업 복호화 키와 승인 서명키의 용도를 분리한다. 신규 복원대장의 첫 설정은 `prod_restore_approval.py init-register --register <새 경로> --lifecycle-policy <승인본> --policy-sha256 <별도 지문>`이다. 발급된 32자리 `register_id`를 서명 요청에 포함해 저장소를 새로 만든 뒤 승인을 재사용하는 경우를 차단한다. 대장을 보존하고 `MAISON_PROD_RESTORE_REGISTER`와 Mac 전용 보관 루트를 설정한다. 기존 승인 대장을 초기화해 복원 이력을 복구하지 않는다. [복원 승인 상세](../deploy/linux/prod_restore_approval.py)
 3. 승인자는 외부 자료의 실제 바이트, 암호문·수신 인증서·행사 설정, 인스턴스·목적 볼륨 및 현재 처분 상태를 대조한다. `prod-restore-decision-v1` JSON 하나에 한 회의 복원 요청을 연결하고 최대 1시간 유효한 분리 서명을 발급한다. 결정 필드는 `format, request_id, register_id, event_id, instance_id, access_until, receipt_sha256, lifecycle_sha256, event_sha256, cert_sha256, destination_id, issued_at, valid_until, copy_status, disposition`이다. 목적지 ID는 볼륨 ID와 파일명 SHA-256 앞 32자리를 연결한다. 실제 수신·생명주기 JSON 파일은 해시를 내기 전에 재직렬화하지 않는다. 원본 생성 후의 생명주기 증거를 사용하고 보관처 책임자가 더 최근의 삭제·미해결 기록이 없는지 확인한다. 서명 예시는 `openssl pkeyutl -sign -rawin -inkey <승인자의 암호화된 키> -in <결정 JSON> -out <서명>`이다. 암호는 인수에 넣지 않는다.
 4. `prod_backup.py restore --help`에서 공통 인자와 `--approval`, `--signature`, `--receipt`, `--lifecycle-evidence`, `--lifecycle-policy`, `--archive`, `--sha256`, `--identity`, `--destination`을 확인한다. 미승인·재사용·누락·불일치는 복호화를 거부한다. 종료 후에는 아직 미처분으로 등록된 사본과 마감 이후의 증거, 감사 처분 승인 및 훈련 근거를 갖춘 경우에만 격리 재파기가 가능하다. 후보에서 직원 자격을 폐기하고, 행사·키·감사·SQLite 무결성을 검사한다. 운영 경로로 승격하거나 공개 서비스를 기동하는 명령은 아니다.
 5. 조사가 끝나면 임시 자료와 부수 사본을 처리한다. Mac에서 `prod_restore_approval.py expire-register --config <행사> --instance <식별값> --receipts <영수증 경로>`를 실행해 확인하고, 그 증거를 외부 책임자가 보관한다. 꺼진 Mac의 잔여 파일은 정각에 원격 삭제할 수 없다. 일상 백업은 Mac에 다운로드하지 않고, 수동 복원 후에는 일반 백업·동기화·휴지통을 포함한 잔여 사본을 조사한다. 종료 후 전체 보관처를 대조할 때 `prod_custody.py attest`와 `reconcile`은 검증한 외부 영수증과 지문을 요구한다. [인벤토리 확인 명령](../deploy/linux/prod_custody.py)
@@ -43,4 +47,4 @@
 
 ### 비용과 운영 인수
 
-별도 원장 서버의 월 고정비는 없다. 서울 S3 Standard의 첫 구간 예시는 저장 $0.025/GB·월, PUT/LIST 계열 $0.0045/1,000건, GET 계열 $0.00035/1,000건이다. 일일 암호문 10 MiB × 14개라면 안정기에 약 0.137 GiB다. 예시 요청량을 월 쓰기·목록 10만 건, 읽기 2만 건으로 두면 저장·요청 소계는 약 US$0.46이다. 같은 리전의 일반 사용자 지표 1개($0.30), 표준 경보 1개($0.10), 30일간 15분별 지표 API 2,880회($0.01/1,000회)를 더하면 **월 약 US$0.89**다. 무료 구간 차감 전 계산이며, 버전·영수증 누적, 통보·데이터 전송·세금과 환율은 포함하지 않았다. 실물 버킷·경보·IAM·삭제·복원 훈련 결과와 담당자 서명은 공개 전 별도 인수 항목이다. [서울 S3 공식 단가표](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonS3/current/ap-northeast-2/index.json) · [서울 CloudWatch 공식 단가표](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonCloudWatch/current/ap-northeast-2/index.json)
+다음은 설계 당시 사용량 가정의 추산이며 실제 청구서가 아니다. 실제 인수 범위는 위 기록과 구분한다. 별도 원장 서버의 월 고정비는 없다. 서울 S3 Standard의 첫 구간 예시는 저장 $0.025/GB·월, PUT/LIST 계열 $0.0045/1,000건, GET 계열 $0.00035/1,000건이다. 일일 암호문 10 MiB × 14개라면 안정기에 약 0.137 GiB다. 예시 요청량을 월 쓰기·목록 10만 건, 읽기 2만 건으로 두면 저장·요청 소계는 약 US$0.46이다. 같은 리전의 일반 사용자 지표 1개($0.30), 표준 경보 1개($0.10), 30일간 15분별 지표 API 2,880회($0.01/1,000회)를 더하면 **월 약 US$0.89**다. 무료 구간 차감 전 계산이며, 버전·영수증 누적, 통보·데이터 전송·세금과 환율은 포함하지 않았다. 버킷·경보·IAM·삭제·복원 훈련 결과와 담당자 서명은 회차별 인수 증거로 확인한다. 실제 행사 종료의 전 보관처 파기는 아직 도래하지 않았다. [서울 S3 공식 단가표](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonS3/current/ap-northeast-2/index.json) · [서울 CloudWatch 공식 단가표](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonCloudWatch/current/ap-northeast-2/index.json)
