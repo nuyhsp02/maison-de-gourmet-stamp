@@ -4,7 +4,7 @@
 
 Maison de Gourmet의 겨울·크리스마스 시즌을 위한 **상품 10종 스탬프 카드 웹앱**입니다. 이 개발 브랜치에서는 이름과 휴대전화번호로 카드를 등록하고 다른 브라우저에서 같은 기록을 찾을 수 있습니다. Flask, Waitress, SQLite를 사용하며 기존 Windows 운영·백업 도구를 포함합니다.
 
-**실제 카페 운영 실적·실사용 고객 수·한 달 무중단 성과는 확인되지 않았습니다.** 동시 30명·고객 데이터 400명은 설계 목표이며 실제 장비의 보장 성능이 아닙니다.
+2026-12-01 읽기 전용 점검에서 실제 PROD `6a256126`의 HTTPS와 서비스 정상 상태를 확인했습니다. **실사용 고객 수·한 달 무중단 성과를 입증한 것은 아닙니다.** 동시 30명·고객 데이터 400명은 설계 목표이며 실제 장비의 보장 성능이 아닙니다.
 
 [Windows 설치 안내](docs/WINDOWS_INSTALL.md) · [격리 현장 인수 계획](docs/WINDOWS_ACCEPTANCE.md) · [직원 매뉴얼](docs/STAFF_GUIDE.md) · [Git 사용 안내](docs/GIT_GUIDE.md) · [릴리스와 Windows 업데이트](docs/GITHUB_RELEASES.md) · [검증 결과](TEST_REPORT.md)
 
@@ -12,6 +12,7 @@ Maison de Gourmet의 겨울·크리스마스 시즌을 위한 **상품 10종 스
 
 | 환경 | 실행 구조와 확인 범위 |
 |---|---|
+| 12월 1일 실제 PROD와 로컬 후보 | 실제 PROD·로컬 HEAD는 `6a256126`이고 PR #5의 공개 HEAD는 `d4bfae9`입니다. 이번 로그인 오류 팝업·중복 제출 개선은 로컬 검증을 마쳤으며 **PROD 미배포·미커밋·미푸시**입니다. [현재 작업·운영 점검](docs/devlog/DEV-023-admin-login-feedback.md) · [로그인 UX 결정](docs/decisions/ADR-015-admin-login-feedback.md) |
 | Windows V1.4.0 | 노트북 한 대에서 Flask·Waitress·SQLite로 실행하도록 설계했습니다. Cloudflare Tunnel이 외부 HTTPS를 연결하며 Windows 설치 도구와 작업 스케줄러가 기동·백업을 담당합니다. [Windows 설치 안내](docs/WINDOWS_INSTALL.md) |
 | Ubuntu 비공개 DEMO | 배포 당시 커밋은 `ce0b22b`입니다. Nginx가 HTTPS와 입장 인증을 처리하고 systemd가 로컬 Waitress·Flask를 실행합니다. 시연 전용 SQLite·키·직원 인증을 사용합니다. 매장 현장 검수 완료는 사용자 확인이며 정확한 검수일과 기기별 기록은 미확인입니다. [Ubuntu 운영](docs/PR3_LINUX_DEMO.md) · [암호화 백업·복원](docs/DEMO_BACKUP.md) · [기기 점검표](docs/DEMO_DEVICE_CHECKLIST.md) |
 | 11월 25일 연락처 개발 후보 | DEMO의 상품 카탈로그·직원 관리에 등록 이름과 상품별 스탬프 일러스트, 신규 합성 연락처 암호화·직원 마스킹·운영자 한 건 조회를 추가했습니다. 당시 보고 커밋은 `aaccb50`이고, 공개 후보 `bbfb27b`는 같은 앱 코드에 PR 문서의 내부 링크 교체를 반영했습니다. 실제 고객 가입과 개인정보 처리 근거는 검토 중이며 PROD 공개는 보류 상태입니다. [단계별 검증 근거](docs/evidence/portfolio-milestones-20261125.md) |
@@ -68,6 +69,8 @@ flowchart LR
 운영 의존성은 [requirements-windows.lock](requirements-windows.lock)에 고정했습니다. 운영 검증 대상은 CPython 3.15.2 x64 일반 GIL입니다. 3.12/3.13은 앱 호환성 CI를 유지하지만 현재 관측된 구 SQLite는 운영 사전 검사에서 거부합니다.
 
 ## 직원용 스탬프 관리
+
+로그인 개선 후보는 처리 중 버튼 비활성화, 오류 확인 팝업, 서버가 안내한 재시도 대기를 추가합니다. 기존 서버 제한은 직원·관리자 공통으로 IP당 5회/60초·전체 30회/60초이며 성공 시도도 집계됩니다. 실제 운영 계정으로 잠금 실험은 하지 않았습니다. [검증·미배포 상태](docs/devlog/DEV-023-admin-login-feedback.md)
 
 `/admin`에서 직원 비밀번호로 로그인하면 카드·적립·보상 통계를 확인하고, 카드 ID 또는 전체 전화번호로 고객 한 명을 찾을 수 있습니다. 일반 직원은 적립 마감 전까지 미수령 카드의 상품 하나를 확인 후 취소할 수 있습니다. 취소와 감사 기록은 함께 저장됩니다. [관리자 예외 정정 결정](docs/decisions/ADR-009-stamp-corrections.md) · [정정 검증 기록](docs/devlog/DEV-017-stamp-corrections.md) · [관리자 설정·ERD·검증 보고서](docs/PR2_STAFF_ADMIN.md) · [합성 데이터 화면](docs/evidence/admin-pr2-demo.png)
 

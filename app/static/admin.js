@@ -16,6 +16,48 @@
   let period = '', cardId = '', policyVersion = 0, pollTimer, boundaryTimer, checkQueued = false;
   let resumeCard = null, permissionsUntil = 0;
   let matchButtons = [], lookupVersion = 0;
+  let loginBusy = false, loginRetryUntil = 0, loginRetryTimer;
+
+  function loginControls() {
+    const remaining = Math.max(0, loginRetryUntil - performance.now());
+    el('login').disabled = pending || loginBusy || el('login-feedback').open || remaining > 0;
+    el('login').textContent = loginBusy ? '로그인 중…' : '로그인';
+    el('login-kind').disabled = pending || loginBusy;
+    el('password').disabled = loginBusy;
+    el('login-form').setAttribute('aria-busy', String(loginBusy));
+    if (!remaining) el('login-status').textContent = '';
+  }
+
+  function loginFailure(error) {
+    let title = '로그인 응답을 확인하지 못했습니다';
+    let message = error.message;
+    if (error.status === 401) {
+      title = '로그인 정보를 확인해 주세요';
+      message = '입력한 정보가 올바르지 않습니다. 비밀번호를 확인한 뒤 다시 로그인해 주세요.';
+    } else if (error.status === 429) {
+      title = '잠시 후 다시 로그인해 주세요';
+      message = '로그인 시도가 반복되어 일시적으로 제한되었습니다. 잠시 후 다시 시도해 주세요.';
+      if (error.retryAfter !== undefined) {
+        loginRetryUntil = performance.now() + error.retryAfter * 1000;
+        el('login-status').textContent = `서버 안내에 따라 ${error.retryAfter}초 후 다시 시도할 수 있습니다.`;
+        clearTimeout(loginRetryTimer);
+        const resume = () => {
+          const remaining = loginRetryUntil - performance.now();
+          if (remaining > 0) loginRetryTimer = setTimeout(resume, Math.min(remaining, 2_147_483_647));
+          else loginControls();
+        };
+        resume();
+      }
+    } else if (error.status) {
+      title = '지금은 로그인할 수 없습니다';
+      message = '잠시 후 다시 시도해 주세요. 문제가 계속되면 매장 책임자에게 알려 주세요.';
+    }
+    el('login-feedback-title').textContent = title;
+    el('login-feedback-message').textContent = message;
+    el('login-feedback').showModal();
+    el('login-feedback-confirm').focus();
+    loginControls();
+  }
 
   function clearMatches() {
     lookupVersion++;
@@ -58,6 +100,7 @@
     }
     el('query').disabled = busy && !preserveInput;
     for (const button of matchButtons) button.disabled = busy;
+    loginControls();
   }
   function invalidatePolicy() {
     policyVersion++;
@@ -82,6 +125,7 @@
     el('workspace').hidden = el('logout').hidden = true;
     el('login-panel').hidden = false;
     el('logout').disabled = false;
+    if (el('login-feedback').open) el('login-feedback').close();
     controls(false);
     notice(message);
   }
@@ -107,7 +151,10 @@
       body = await response.json();
     } catch {
       if (generation !== current) throw stale;
-      throw new Error('서버 응답을 확인할 수 없습니다. 연결 상태를 확인해 주세요.');
+      const login = route === 'login' || route === 'manager-login';
+      throw new Error(login && controller.signal.aborted
+        ? '서버 응답이 늦어지고 있습니다. 연결 상태를 확인한 뒤 다시 로그인해 주세요.'
+        : '서버 응답을 확인할 수 없습니다. 연결 상태를 확인해 주세요.');
     } finally {
       clearTimeout(timeout);
     }
@@ -124,6 +171,10 @@
       }
       const error = new Error(body.error || '요청을 처리하지 못했습니다.');
       error.status = response.status;
+      const retryAfter = response.headers?.get?.('Retry-After');
+      if (response.status === 429 && /^\d+$/.test(retryAfter || '') && Number.isSafeInteger(Number(retryAfter) * 1000)) {
+        error.retryAfter = Number(retryAfter);
+      }
       throw error;
     }
     return body;
@@ -413,13 +464,33 @@
   }
   el('login-form').addEventListener('submit', event => {
     event.preventDefault();
+    // Take the guard before the first await, including keyboard and touch submits.
+    if (pending || loginBusy || el('login-feedback').open || performance.now() < loginRetryUntil) return;
+    loginBusy = true;
+    loginControls();
     return run(async () => {
       const password = el('password').value;
       el('password').value = '';
       const route = el('login-kind').value === 'manager' ? 'manager-login' : 'login';
       const started = performance.now();
-      await showSession(await request(route, {password}), started);
+      let session;
+      try {
+        session = await request(route, {password});
+      } catch (error) {
+        if (error === stale) throw error;
+        loginFailure(error);
+        return;
+      } finally {
+        loginBusy = false;
+        loginControls();
+      }
+      await showSession(session, started);
     });
+  });
+  el('login-feedback-confirm').addEventListener('click', () => el('login-feedback').close());
+  el('login-feedback').addEventListener('close', () => {
+    loginControls();
+    if (!document.hidden && !el('login-panel').hidden) el('password').focus();
   });
   el('logout').addEventListener('click', async () => {
     generation++;

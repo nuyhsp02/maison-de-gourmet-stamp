@@ -12,6 +12,10 @@
 .login-panel { max-width:390px; margin:9vh auto 0; padding:28px; background:var(--card); border:1px solid var(--mint-line); border-radius:12px; }
 .login-panel form { display:grid; gap:8px; margin-top:22px; }
 .login-panel button { margin-top:6px; }
+#login-status { margin:4px 0 0; color:var(--muted); font-size:13px; line-height:1.6; }
+#login-status:empty { display:none; }
+#login[disabled] { opacity:.65; }
+#login-form[aria-busy="true"] #login { cursor:wait; }
 .page-title,.detail-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:16px; }
 .overview,.lookup,.card-detail { padding:20px 24px; border:1px solid var(--mint-line); border-radius:12px; background:var(--card); }
 .lookup,.card-detail { margin-top:16px; }
@@ -54,6 +58,8 @@
 .admin .row-cancel { background:transparent; color:var(--red-dark); text-decoration:underline; }
 .admin dialog { width:min(390px,calc(100% - 28px)); padding:24px; color:var(--ink); border:1px solid var(--mint-line); border-radius:12px; background:var(--card); }
 .admin dialog::backdrop { background:#1e2b2370; }
+#login-feedback-message { margin:16px 0 24px; line-height:1.7; word-break:keep-all; overflow-wrap:anywhere; }
+#login-feedback-confirm { min-width:88px; }
 #period-notice:not(:empty) { margin:0 0 16px; }
 #correction-form label { display:block; margin:10px 0 4px; }
 #correction-error { color:var(--red-dark); }

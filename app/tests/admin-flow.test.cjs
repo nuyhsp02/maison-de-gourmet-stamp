@@ -25,11 +25,18 @@ async function open(handler) {
   const timers = new Map();
   const nodes = new Map(), requests = [], events = {};
   const element = id => {
-    if (!nodes.has(id)) nodes.set(id, new Element(id));
+    if (!nodes.has(id)) {
+      const node = new Element(id);
+      node.focus = () => { document.activeElement = node; };
+      nodes.set(id, node);
+    }
     return nodes.get(id);
   };
   element('search-type').value = 'phone';
-  const document = {hidden:false, getElementById:element, createElement:tag => Object.assign(new Element(tag), {style:{}}),
+  element('login-kind').value = 'staff';
+  element('login').textContent = '로그인';
+  element('password').value = '';
+  const document = {hidden:false, activeElement:null, getElementById:element, createElement:tag => Object.assign(new Element(tag), {style:{}}),
     addEventListener:(type, f) => { events[type] = f; }};
   const location = { pathname: '/admin', replace(url) { this.pathname = url; } };
   const context = {document, location, crypto:webcrypto, window:{addEventListener:(type,f) => { events[type] = f; }},
@@ -44,7 +51,7 @@ async function open(handler) {
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../static/phone-input.js'), 'utf8'), context);
   vm.runInNewContext(code, context);
   await tick();
-  return {element, requests, events, location,
+  return {element, requests, events, location, document,
     setWallTime(ms) { wallTime = ms - elapsed; },
     delayTimers(ms) { elapsed += ms; },
     async visibility(hidden) { document.hidden = hidden; events.visibilitychange(); await tick(); },
@@ -768,4 +775,274 @@ test('manager name search uses the same protected list flow and missing new metr
   assert.equal(ui.element('search-matches').children.length,2);
   assert.equal(ui.element('today-stamps').textContent,'—');
   assert.equal(ui.element('reward-ready').textContent,'—');
+});
+
+const loginPosts = ui => ui.requests.filter(request => /\/(?:manager-)?login$/.test(request.url));
+const loginFailure = (status, code, retryAfter = null) => ({
+  ok:false, status,
+  headers:{get:name => name.toLowerCase() === 'retry-after' ? retryAfter : null},
+  json:async () => ({error:'synthetic provider detail must not become the login notice', code})
+});
+const loginStart = async handler => open((route, ...args) =>
+  route === 'session' ? loginFailure(401, 'admin_login_required') : handler(route, ...args));
+const feedback = ui => ui.element('login-feedback');
+async function dismissLoginFeedback(ui) {
+  await ui.element('login-feedback-confirm').fire('click');
+  await tick();
+}
+
+test('an anonymous initial session is not reported as a failed password attempt', async () => {
+  const ui = await loginStart(normal);
+  assert.equal(feedback(ui).open, false);
+  assert.equal(ui.element('login-panel').hidden, false);
+  assert.equal(loginPosts(ui).length, 0);
+});
+
+for (const kind of ['staff', 'manager']) {
+  const routeName = kind === 'manager' ? 'manager-login' : 'login';
+  const accepted = kind === 'manager' ? manager : session;
+  test(`${kind} wrong password has a dedicated accessible notice and can be dismissed and retried`, async () => {
+    let attempts = 0;
+    const ui = await loginStart(route => {
+      if (route === routeName) return ++attempts === 1
+        ? loginFailure(401, 'admin_login_failed') : ok(accepted);
+      return normal(route);
+    });
+    ui.element('login-kind').value = kind;
+    ui.element('password').value = 'synthetic wrong password';
+    await ui.element('login-form').fire('submit');
+    assert.equal(feedback(ui).open, true);
+    assert.equal(ui.element('login-feedback-title').textContent, '로그인 정보를 확인해 주세요');
+    assert.equal(ui.element('login-feedback-message').textContent,
+      '입력한 정보가 올바르지 않습니다. 비밀번호를 확인한 뒤 다시 로그인해 주세요.');
+    assert.equal(ui.element('password').value, '');
+    assert.equal(ui.element('login-kind').value, kind);
+    assert.equal(ui.element('workspace').hidden, true);
+    assert.equal(ui.requests.some(request => request.url.endsWith('/stats')), false);
+    assert.equal(ui.element('login').disabled, true, 'the open modal blocks another submission');
+    assert.equal(ui.element('login-kind').disabled, false);
+    assert.equal(ui.document.activeElement, ui.element('login-feedback-confirm'));
+    assert.equal(ui.element('login-form').attributes['aria-busy'], 'false');
+    await dismissLoginFeedback(ui);
+    assert.equal(feedback(ui).open, false);
+    assert.equal(ui.element('login').disabled, false);
+    assert.equal(ui.document.activeElement, ui.element('password'));
+    ui.element('password').value = 'synthetic accepted password';
+    await ui.element('login-form').fire('submit');
+    assert.equal(loginPosts(ui).length, 2);
+    assert.equal(loginPosts(ui)[1].url, '/api/admin/' + routeName);
+    assert.deepEqual(loginPosts(ui)[1].body, {password:'synthetic accepted password'});
+    assert.equal(ui.element('workspace').hidden, false);
+    assert.equal(feedback(ui).open, false);
+    assert.equal(ui.element('management-title').textContent,
+      kind === 'manager' ? '관리자 스탬프 관리' : '직원 스탬프 관리');
+    await ui.element('logout').fire('click');
+    const logout = ui.requests.find(request => request.url.endsWith('/logout'));
+    assert.equal(logout.opts.headers['X-Admin-CSRF'], accepted.csrf);
+    assert.equal(ui.element('workspace').hidden, true);
+    assert.equal(ui.element('login-panel').hidden, false);
+  });
+
+  test(`${kind} rapid form submissions from button, Enter and touch share one pending login POST`, async () => {
+    let resolveLogin;
+    const ui = await loginStart(route => route === routeName
+      ? new Promise(resolve => { resolveLogin = resolve; }) : normal(route));
+    ui.element('login-kind').value = kind;
+    ui.element('password').value = 'synthetic first password';
+    // Each native input method converges on submit. Do not wait a microtask
+    // between events: the pending guard must already be active synchronously.
+    const first = ui.element('login-form').fire('submit');
+    const enter = ui.element('login-form').fire('submit');
+    const touch = ui.element('login-form').fire('submit');
+    assert.equal(loginPosts(ui).length, 1);
+    assert.equal(ui.element('login').disabled, true);
+    assert.equal(ui.element('login-kind').disabled, true);
+    assert.equal(ui.element('password').disabled, true);
+    assert.equal(ui.element('login-form').attributes['aria-busy'], 'true');
+    assert.equal(ui.element('login').textContent, '로그인 중…');
+    assert.equal(ui.element('password').value, '');
+    assert.equal(feedback(ui).open, false);
+    await ui.advance(1000);
+    assert.equal(loginPosts(ui).length, 1);
+    resolveLogin(ok(accepted));
+    await Promise.all([first, enter, touch]);
+    assert.equal(loginPosts(ui).length, 1);
+    assert.equal(ui.element('workspace').hidden, false);
+    assert.equal(ui.element('login').disabled, false);
+    assert.equal(ui.element('password').disabled, false);
+    assert.equal(ui.element('login-form').attributes['aria-busy'], 'false');
+    assert.equal(ui.element('login').textContent, '로그인');
+  });
+}
+
+test('an open login failure dialog blocks implicit Enter retries until it is closed', async () => {
+  const ui = await loginStart(route => route === 'login'
+    ? loginFailure(401, 'admin_login_failed') : normal(route));
+  ui.element('password').value = 'synthetic wrong password';
+  await ui.element('login-form').fire('submit');
+  ui.element('password').value = 'synthetic hidden retry';
+  await ui.element('login-form').fire('submit');
+  assert.equal(loginPosts(ui).length, 1);
+  await dismissLoginFeedback(ui);
+  await ui.element('login-form').fire('submit');
+  assert.equal(loginPosts(ui).length, 2);
+});
+
+test('Escape and native dialog close restore password focus without sending another request', async () => {
+  const ui = await loginStart(route => route === 'login'
+    ? loginFailure(401, 'admin_login_failed') : normal(route));
+  ui.element('password').value = 'synthetic wrong password';
+  await ui.element('login-form').fire('submit');
+  const event = await feedback(ui).fire('cancel');
+  if (!event.defaultPrevented) await feedback(ui).close(); // Native dialog Escape default.
+  await tick();
+  assert.equal(feedback(ui).open, false);
+  assert.equal(ui.document.activeElement, ui.element('password'));
+  assert.equal(loginPosts(ui).length, 1);
+  ui.element('password').value = 'synthetic wrong password again';
+  await ui.element('login-form').fire('submit');
+  await feedback(ui).close();
+  await tick();
+  assert.equal(ui.document.activeElement, ui.element('password'));
+  assert.equal(loginPosts(ui).length, 2);
+});
+
+test('429 is distinct from a wrong password and waits only for the server Retry-After duration', async () => {
+  let attempts = 0;
+  const ui = await loginStart(route => route === 'manager-login'
+    ? (++attempts === 1 ? loginFailure(429, 'rate_limited', '60') : ok(manager)) : normal(route));
+  ui.element('login-kind').value = 'manager';
+  ui.element('password').value = 'synthetic password';
+  await ui.element('login-form').fire('submit');
+  assert.equal(feedback(ui).open, true);
+  assert.equal(ui.element('login-feedback-title').textContent, '잠시 후 다시 로그인해 주세요');
+  assert.equal(ui.element('login-feedback-message').textContent,
+    '로그인 시도가 반복되어 일시적으로 제한되었습니다. 잠시 후 다시 시도해 주세요.');
+  assert.match(ui.element('login-status').textContent, /서버.*60초/);
+  await dismissLoginFeedback(ui);
+  assert.equal(ui.document.activeElement, ui.element('password'));
+  assert.equal(ui.element('login').disabled, true);
+  ui.element('password').value = 'synthetic retry password';
+  await ui.element('login-form').fire('submit');
+  assert.equal(loginPosts(ui).length, 1);
+  ui.setWallTime(Date.now() + 7 * 86400_000);
+  await ui.advance(59_999);
+  assert.equal(ui.element('login').disabled, true);
+  assert.equal(loginPosts(ui).length, 1);
+  await ui.advance(1);
+  assert.equal(ui.element('login').disabled, false);
+  assert.equal(ui.element('login-kind').disabled, false);
+  assert.equal(ui.element('login-status').textContent, '');
+  assert.equal(loginPosts(ui).length, 1, 'ending a wait must never replay a password');
+  await ui.element('login-form').fire('submit');
+  assert.equal(loginPosts(ui).length, 2);
+  assert.equal(ui.element('workspace').hidden, false);
+});
+
+test('missing or malformed Retry-After never invents a local sixty-second lock', async () => {
+  for (const header of [null, '', 'invalid', '-1', '1.5', '1e3', '9'.repeat(40)]) {
+    const ui = await loginStart(route => route === 'login'
+      ? loginFailure(429, 'rate_limited', header) : normal(route));
+    ui.element('password').value = 'synthetic password';
+    await ui.element('login-form').fire('submit');
+    assert.equal(feedback(ui).open, true);
+    assert.doesNotMatch(ui.element('login-status').textContent || '', /\d+\s*초/);
+    await dismissLoginFeedback(ui);
+    assert.equal(ui.element('login').disabled, false, `untrusted Retry-After: ${header}`);
+    ui.element('password').value = 'synthetic manual retry';
+    await ui.element('login-form').fire('submit');
+    assert.equal(loginPosts(ui).length, 2);
+  }
+});
+
+test('network rejection restores login controls, hides provider diagnostics and permits a manual retry', async () => {
+  let rejectLogin, attempts = 0;
+  const ui = await loginStart(route => route === 'login'
+    ? (++attempts === 1 ? new Promise((_, reject) => { rejectLogin = reject; }) : ok(session))
+    : normal(route));
+  ui.element('password').value = 'synthetic password';
+  const pending = ui.element('login-form').fire('submit');
+  assert.equal(ui.element('login').disabled, true);
+  rejectLogin(new TypeError('synthetic credential/provider detail'));
+  await pending;
+  assert.equal(feedback(ui).open, true);
+  assert.equal(ui.element('login-feedback-title').textContent, '로그인 응답을 확인하지 못했습니다');
+  assert.equal(ui.element('login-feedback-message').textContent,
+    '서버 응답을 확인할 수 없습니다. 연결 상태를 확인해 주세요.');
+  assert.equal(ui.element('login').disabled, true, 'the notice must be dismissed before retry');
+  assert.equal(ui.element('login-kind').disabled, false);
+  assert.equal(ui.element('password').value, '');
+  await dismissLoginFeedback(ui);
+  assert.equal(ui.element('login').disabled, false);
+  assert.equal(ui.element('password').disabled, false);
+  ui.element('password').value = 'synthetic retry password';
+  await ui.element('login-form').fire('submit');
+  assert.equal(loginPosts(ui).length, 2);
+  assert.equal(ui.element('workspace').hidden, false);
+});
+
+test('a 45-second login timeout aborts once, shows a distinct timeout notice and recovers controls', async () => {
+  let signal, attempts = 0;
+  const ui = await loginStart((route, _body, _elapsed, requestSignal) => {
+    if (route !== 'login') return normal(route);
+    if (++attempts > 1) return ok(session);
+    signal = requestSignal;
+    return new Promise((_, reject) => signal.addEventListener('abort', () => {
+      const error = new Error('synthetic aborted fetch');
+      error.name = 'AbortError';
+      reject(error);
+    }, {once:true}));
+  });
+  ui.element('password').value = 'synthetic password';
+  const pending = ui.element('login-form').fire('submit');
+  await ui.advance(44_999);
+  assert.equal(signal.aborted, false);
+  assert.equal(ui.element('login').disabled, true);
+  assert.equal(feedback(ui).open, false);
+  await ui.advance(1);
+  await pending;
+  assert.equal(signal.aborted, true);
+  assert.equal(loginPosts(ui).length, 1);
+  assert.equal(feedback(ui).open, true);
+  assert.equal(ui.element('login-feedback-message').textContent,
+    '서버 응답이 늦어지고 있습니다. 연결 상태를 확인한 뒤 다시 로그인해 주세요.');
+  assert.equal(ui.element('login').disabled, true, 'the notice must be dismissed before retry');
+  assert.equal(ui.element('login-kind').disabled, false);
+  await dismissLoginFeedback(ui);
+  assert.equal(ui.element('login').disabled, false);
+  assert.equal(ui.element('password').disabled, false);
+  ui.element('password').value = 'synthetic retry password';
+  await ui.element('login-form').fire('submit');
+  assert.equal(loginPosts(ui).length, 2);
+  assert.equal(ui.element('workspace').hidden, false);
+});
+
+test('post-login statistics failure does not mislabel successful authentication as a wrong password', async () => {
+  const ui = await loginStart(route => route === 'stats' ? fail(503, '합성 집계 지연') : normal(route));
+  ui.element('password').value = 'synthetic accepted password';
+  await ui.element('login-form').fire('submit');
+  assert.equal(feedback(ui).open, false);
+  assert.equal(ui.element('workspace').hidden, false);
+  assert.equal(ui.element('login-panel').hidden, true);
+  assert.match(ui.element('message').textContent, /집계 지연/);
+});
+
+test('server session rejection during a protected action returns to login without a password-error popup', async () => {
+  const ui = await open(route => route === 'search' ? fail(401, '세션 만료') : normal(route));
+  await ui.find('01000000001');
+  assert.equal(feedback(ui).open, false);
+  assert.equal(ui.element('workspace').hidden, true);
+  assert.equal(ui.element('login-panel').hidden, false);
+  assert.equal(loginPosts(ui).length, 0);
+});
+
+test('login feedback has a named native dialog, description, explicit confirm button and accessible status', () => {
+  const html = fs.readFileSync(path.join(__dirname, '../templates/admin.html'), 'utf8');
+  const dialog = html.match(/<dialog\b[^>]*\bid="login-feedback"[^>]*>[\s\S]*?<\/dialog>/);
+  assert.ok(dialog, 'native dialog provides keyboard modal behavior');
+  assert.match(dialog[0], /aria-labelledby="login-feedback-title"/);
+  assert.match(dialog[0], /aria-describedby="login-feedback-message"/);
+  assert.match(dialog[0], /<h[1-6]\b[^>]*id="login-feedback-title"/);
+  assert.match(dialog[0], /<button\b(?=[^>]*id="login-feedback-confirm")(?=[^>]*type="button")(?=[^>]*autofocus)[^>]*>확인<\/button>/);
+  assert.match(html, /<[^>]+\bid="login-status"[^>]*role="status"|<[^>]+\brole="status"[^>]*id="login-status"/);
 });

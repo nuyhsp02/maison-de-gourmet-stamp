@@ -7,10 +7,10 @@
   <title>직원 관리 · Maison de Gourmet</title>
   <link rel="icon" href="/static/favicon.svg">
   <link rel="stylesheet" href="/static/style.css">
-  <link rel="stylesheet" href="/static/admin.css?v=lookup-1">
+  <link rel="stylesheet" href="/static/admin.css?v=login-2">
   {% if config.PROD_PRIVACY %}<script src="/static/privacy-screen.js" data-remaining-ms="{{ privacy_remaining_ms }}" defer></script>{% endif %}
   <script src="/static/phone-input.js?v=contact-1" defer></script>
-  <script src="/static/admin.js?v=lookup-1" defer></script>
+  <script src="/static/admin.js?v=login-2" defer></script>
 </head>
 <body class="admin"{% if config.PROD_PRIVACY %} hidden{% endif %}>
   <header class="site-header">
@@ -21,12 +21,13 @@
     <noscript>직원 화면을 사용하려면 자바스크립트를 켜 주세요.</noscript>
     <section class="login-panel" id="login-panel" hidden aria-labelledby="login-title">
       <h1 id="login-title">직원·관리자 로그인</h1>
-      <form id="login-form" method="post" autocomplete="off">
+      <form id="login-form" method="post" autocomplete="off" aria-busy="false">
         <label for="login-kind">로그인 계정</label>
         <select id="login-kind"><option value="staff">일반 직원</option><option value="manager">관리자</option></select>
         <label for="password">비밀번호</label>
         <input type="password" id="password" autocomplete="current-password" required>
         <button class="primary" id="login" type="submit">로그인</button>
+        <p id="login-status" role="status" aria-live="polite"></p>
       </form>
     </section>
     <div id="workspace" hidden>
@@ -80,6 +81,13 @@
       </section>
     </div>
     <p id="message" role="status" aria-live="polite"></p>
+    <dialog id="login-feedback" aria-labelledby="login-feedback-title" aria-describedby="login-feedback-message">
+      <h2 id="login-feedback-title"></h2>
+      <p id="login-feedback-message"></p>
+      <div class="dialog-actions">
+        <button type="button" id="login-feedback-confirm" class="primary" autofocus>확인</button>
+      </div>
+    </dialog>
     <dialog id="confirmation" aria-labelledby="confirm-title" aria-describedby="target">
       <h2 id="confirm-title">이 스탬프를 취소할까요?</h2>
       <p id="target"></p>
