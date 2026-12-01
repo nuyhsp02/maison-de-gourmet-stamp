@@ -6,16 +6,22 @@ Maison de Gourmet의 겨울·크리스마스 시즌을 위한 **상품 10종 스
 
 2026-12-01 승인된 로그인 UX를 PROD `a0fa0a8`에 배포하고 HTTPS·직원 및 관리자 인증을 확인했습니다. **실사용 고객 수·한 달 무중단 성과를 입증한 것은 아닙니다.** 동시 30명·고객 데이터 400명은 설계 목표이며 실제 장비의 보장 성능이 아닙니다.
 
+## 현재 운영과 소스 통합 상태 — 2026-12-01
+
+실제 운영은 기존 AWS Linux 한 대에서 PROD와 DEMO를 분리한 구조입니다. 운영 인수 기록의 PROD 설치 기준은 `a0fa0a8a748be5d343ac8342bc7f4a09ee68b798`이며, 기존 운영 코드와 문서는 `b4859aaa556859a000997563eb02f7483583adfd`까지 GitHub에 반영됐습니다. 이번 소스 통합에서는 운영 서버를 다시 조회하거나 배포하지 않습니다. [운영 인수 근거](docs/devlog/DEV-024-production-source-handoff.md) · [PROD 절차](docs/PROD_RUNTIME.md)
+
+PR #4는 main 병합 커밋 `03ac3346fd6452ca3c34e6b218deb2e8f215f519`로 반영됐습니다. 이 PR #5 브랜치에는 이력을 재작성하지 않는 일반 병합으로 최신 main을 통합했습니다. B안 CI는 적용된 상태이며, PR #5의 기존 의존성과 전체 기능을 대상으로 한 새 검증은 이번 통합 결과로 별도 기록합니다. PR #4의 120개 성공을 PR #5의 전체 검증 결과로 대신하지 않습니다. PR #5의 Ready 전환과 최종 병합은 별도 승인 대상입니다. [후속 소스 통합 기록](docs/devlog/DEV-024-production-source-handoff.md#2026-12-01-pr-4-병합-후-pr-5-소스-통합)
+
 [Windows 설치 안내](docs/WINDOWS_INSTALL.md) · [격리 현장 인수 계획](docs/WINDOWS_ACCEPTANCE.md) · [직원 매뉴얼](docs/STAFF_GUIDE.md) · [Git 사용 안내](docs/GIT_GUIDE.md) · [릴리스와 Windows 업데이트](docs/GITHUB_RELEASES.md) · [검증 결과](TEST_REPORT.md)
 
 ## 어떤 버전을 어디서 사용했나요?
 
 | 환경 | 실행 구조와 확인 범위 |
 |---|---|
-| 12월 1일 실제 PROD와 로컬 소스 | 실제 PROD 설치 기준은 `a0fa0a8`이며 이후 로컬 문서 커밋의 실행 코드는 같습니다. 로그인 오류 팝업·중복 제출 개선을 01:17 KST에 반영했습니다. GitHub에는 전송하지 않아 기존 PR #5의 공개 HEAD는 `d4bfae9`입니다. [소스·운영 인수 기록](docs/devlog/DEV-024-production-source-handoff.md) · [로그인 배포 검증](docs/devlog/DEV-023-admin-login-feedback.md) · [로그인 UX 결정](docs/decisions/ADR-015-admin-login-feedback.md) |
+| 12월 1일 실제 PROD와 로컬 소스 | 실제 PROD 설치 기준은 `a0fa0a8`이며 이후 로컬 문서 커밋의 실행 코드는 같습니다. 로그인 오류 팝업·중복 제출 개선을 01:17 KST에 반영했습니다. 이 운영 코드와 후속 문서는 `b4859aa`까지 GitHub에 반영됐고, 이후 main 동기화는 배포와 구분해 관리합니다. [소스·운영 인수 기록](docs/devlog/DEV-024-production-source-handoff.md) · [로그인 배포 검증](docs/devlog/DEV-023-admin-login-feedback.md) · [로그인 UX 결정](docs/decisions/ADR-015-admin-login-feedback.md) |
 | Windows V1.4.0 | 노트북 한 대에서 Flask·Waitress·SQLite로 실행하도록 설계했습니다. Cloudflare Tunnel이 외부 HTTPS를 연결하며 Windows 설치 도구와 작업 스케줄러가 기동·백업을 담당합니다. [Windows 설치 안내](docs/WINDOWS_INSTALL.md) |
 | Ubuntu 비공개 DEMO | 배포 당시 커밋은 `ce0b22b`입니다. Nginx가 HTTPS와 입장 인증을 처리하고 systemd가 로컬 Waitress·Flask를 실행합니다. 시연 전용 SQLite·키·직원 인증을 사용합니다. 매장 현장 검수 완료는 사용자 확인이며 정확한 검수일과 기기별 기록은 미확인입니다. [Ubuntu 운영](docs/PR3_LINUX_DEMO.md) · [암호화 백업·복원](docs/DEMO_BACKUP.md) · [기기 점검표](docs/DEMO_DEVICE_CHECKLIST.md) |
-| 11월 25일 연락처 개발 후보 | DEMO의 상품 카탈로그·직원 관리에 등록 이름과 상품별 스탬프 일러스트, 신규 합성 연락처 암호화·직원 마스킹·운영자 한 건 조회를 추가했습니다. 당시 보고 커밋은 `aaccb50`이고, 공개 후보 `bbfb27b`는 같은 앱 코드에 PR 문서의 내부 링크 교체를 반영했습니다. 실제 고객 가입과 개인정보 처리 근거는 검토 중이며 PROD 공개는 보류 상태입니다. [단계별 검증 근거](docs/evidence/portfolio-milestones-20261125.md) |
+| 11월 25일 연락처 개발 후보 | DEMO의 상품 카탈로그·직원 관리에 등록 이름과 상품별 스탬프 일러스트, 신규 합성 연락처 암호화·직원 마스킹·운영자 한 건 조회를 추가했습니다. 당시 보고 커밋은 `aaccb50`이고, 공개 후보 `bbfb27b`는 같은 앱 코드에 PR 문서의 내부 링크 교체를 반영했습니다. 이 행의 11월 25일 당시에는 실제 고객 가입과 개인정보 처리 근거를 검토 중이었고 PROD 공개는 보류 상태였습니다. [단계별 검증 근거](docs/evidence/portfolio-milestones-20261125.md) |
 
 2027년 운영 정책의 배타적 경계는 한국 시각 2월 1일 0시 적립 종료, 3월 1일 0시 보상 수령 종료, 3월 31일 0시 고객 접근 종료·개인정보 파기 기준입니다. 현재 PROD 코드는 2월 일반 직원 취소를 차단하고, 별도 관리자 자격과 사유가 있는 경우 미완성·미수령 카드의 기존 스탬프만 정정합니다. PROD 백업 보유기간은 생성 시각부터 14일과 행사 마감 중 먼저 오는 시각까지입니다. [행사·개인정보 종료 결정](docs/decisions/ADR-008-event-lifecycle.md)
 
@@ -67,6 +73,12 @@ flowchart LR
 | pytest / Node test runner / GitHub Actions | API·DB·QR 기하·화면 상태 회귀를 자동 검사 |
 
 운영 의존성은 [requirements-windows.lock](requirements-windows.lock)에 고정했습니다. 운영 검증 대상은 CPython 3.15.2 x64 일반 GIL입니다. 3.12/3.13은 앱 호환성 CI를 유지하지만 현재 관측된 구 SQLite는 운영 사전 검사에서 거부합니다.
+
+### CI 정책 B안 — 적용 상태와 남는 위험
+
+필수 검사는 Linux PROD 대표 런타임, Windows Python 3.15.2 수정 SQLite, Frontend, PowerShell, 공개 소스 감사입니다. 기존 Ubuntu 3.12·3.13·3.15.2와 Windows 3.12·3.13은 추가 호환성 검사로 원본 전체 테스트를 계속 실행합니다. `Required checks`는 필수 5개의 정확한 결과가 모두 성공이어야 통과하며, 호환성 실패도 실제 failure와 로그로 남습니다. 공통 무결성·인증·트랜잭션 결함이 의심되면 필수 집계 성공과 관계없이 병합을 보류합니다.
+
+초기 고정 빌드의 Ubuntu 공급 HTTP 503과 당시 B안 적용 보류는 [DEV-009](docs/devlog/DEV-009-b-admission-bounded-investigation.md#2026-12-01-b안-ci-정책-로컬-준비-적용-보류)에 보존했습니다. 이후 공급 정상화, 공개 입력 재빌드, 실제 GitHub Runner 지문·PR #4 회귀 성공을 거쳐 B안을 적용했습니다. 원본 400명·동시30 부하, 15초 admission, SQLite 내구성·무결성 조건은 유지합니다. 런타임 재현은 하드웨어 성능 동등성이나 과거 Windows 간헐 503 해결을 뜻하지 않습니다. [고정 실행 절차](tools/ci_linux/README.md)
 
 ## 직원용 스탬프 관리
 

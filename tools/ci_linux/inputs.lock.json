@@ -117,7 +117,10 @@
     "python3-pip-whl": "24.0+dfsg-1ubuntu1.3",
     "python3-setuptools-whl": "68.1.2-2ubuntu1.2",
     "python3.12-venv": "3.12.3-1ubuntu0.17",
-    "python3-venv": "3.12.3-0ubuntu2.1"
+    "python3-venv": "3.12.3-0ubuntu2.1",
+    "apache2-utils": "2.4.58-1ubuntu8.19",
+    "libapr1t64": "1.7.2-3.1ubuntu0.1",
+    "libaprutil1t64": "1.6.3-1.1ubuntu7.1"
   },
   "sqlite": {
     "file": "sqlite3.c",
@@ -291,7 +294,7 @@
       "release_url": "https://pypi.org/pypi/Pygments/2.21.0/json"
     }
   ],
-  "pr4_runtime": [
+  "test_runtime": [
     "Flask",
     "waitress",
     "qrcode",
@@ -301,7 +304,10 @@
     "itsdangerous",
     "Jinja2",
     "MarkupSafe",
-    "Werkzeug"
+    "Werkzeug",
+    "PyNaCl",
+    "cffi",
+    "pycparser"
   ],
   "prod_runtime": [
     "Flask",
@@ -326,7 +332,7 @@
     "Pygments"
   ],
   "source_locks": {
-    "requirements-windows.lock": "92e56bb7bcb9b552f1f8c27a637a665a33bdd8d23c974606a02c6ce0bb7e3fd6",
+    "requirements-windows.lock": "2bbeeabe8222ffb274d997d0bad5481da6c37d260861e51c34f678ce00d4419c",
     "requirements-test.lock": "5c17422dbadfa869054b15eab1a84cf6a4b9af2088e76e75e5865f1183cd4de6"
   },
   "expected_prod": {

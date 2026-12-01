@@ -6,6 +6,8 @@
 
 아래 표는 **Git 도입 전 V1.4 기준 자료**입니다. GitHub 공개 준비 이후의 변경·실행 결과는 마지막 절을 함께 확인하세요.
 
+2026-12-01 문서 연결: 아래 수치를 최신 PROD 회귀나 새 시험으로 합산하지 않습니다. 후속 기능·운영 검증은 [DEV-024](docs/devlog/DEV-024-production-source-handoff.md#기능-변경과-검증의-연결), 로그인 Python 분할 검증의 환경 준비 실패는 [DEV-023](docs/devlog/DEV-023-admin-login-feedback.md#이번-검증)에 보존합니다. PR #4 기존 후보·공급 실패·후속 Runner 성공·B안 적용의 순서는 [DEV-009](docs/devlog/DEV-009-b-admission-bounded-investigation.md#2026-12-01-pr-4-병합과-pr-5-검증의-분리)에서 구분합니다. PR #5의 이번 소스 통합 검증은 [DEV-024 후속 절](docs/devlog/DEV-024-production-source-handoff.md#2026-12-01-pr-4-병합-후-pr-5-소스-통합)에 별도로 기록하며, 기존 PR #4 성공을 대신 사용하지 않습니다.
+
 검수일: 2026-10-30 / 실행 환경: macOS, CPython 3.13.5 새 가상환경, Node.js, portable PowerShell 7.4.6. 실제 카페 Windows 노트북·도메인·Cloudflare 계정·iPhone/Galaxy에는 설치/접속하지 않았습니다.
 
 ## 실행 결과

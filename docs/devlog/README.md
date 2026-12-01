@@ -2,6 +2,8 @@
 
 오류를 실제로 관측했는지, 원인을 확인했는지, 어떤 변경과 검증이 남아 있는지 연결합니다. 회고를 새로 작성했다고 과거의 직접 경험이 생기는 것은 아닙니다. [기록 원칙](../PORTFOLIO_RECORDS.md)을 함께 적용합니다.
 
+2026-12-01 범위 안내: 이 브랜치에는 초기 개발 이력과 후속 PROD 기록 DEV-010~024가 함께 있습니다. 로그인 배포는 [DEV-023](DEV-023-admin-login-feedback.md), 운영 인수와 PR #4 병합 이후의 소스 통합은 [DEV-024](DEV-024-production-source-handoff.md), Linux CI의 준비·공급 실패·재현 성공·B안 적용은 [DEV-009](DEV-009-b-admission-bounded-investigation.md#2026-12-01-pr-4-병합과-pr-5-검증의-분리)를 함께 읽습니다. 각 문서의 미푸시·미적용 표현은 당시 상태로 보존하고 후속 절에서 최신 결과와 구분합니다. 별도 CURRENT_STATE/WORKLOG나 중복 ADR을 만들지 않습니다.
+
 | 기록 | 다루는 내용 | 현재 확인 수준 |
 |---|---|---|
 | [DEV-001 · 캐시/JavaScript 버전 불일치](DEV-001-browser-cache-and-js-version.md) | 현재 캐시 정책과 누락된 재현 근거 | 실제 발생일·원인·해결 커밋 **미확인** |

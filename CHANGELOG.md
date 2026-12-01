@@ -2,6 +2,8 @@
 
 아래는 초기 V1.4 산출물의 기록이며, 공개 Git 도입 이후 보완은 마지막 절에 구분합니다.
 
+2026-12-01 문서 연결: 이 기록의 과거 변경·버전은 보존합니다. 후속 Linux PROD 조기 개방·최종 UI·보상 확인·로그인 UX와 실제 설치 시각은 [DEV-024의 커밋별 변경표](docs/devlog/DEV-024-production-source-handoff.md#문제와-소스-기준)를 따릅니다. 운영 코드와 문서는 `b4859aa`까지 공개됐고, PR #4의 main 병합 및 PR #5의 후속 소스 통합은 [후속 기록](docs/devlog/DEV-024-production-source-handoff.md#2026-12-01-pr-4-병합-후-pr-5-소스-통합)으로 구분합니다. 이번 통합을 새 운영 배포나 PR #5 병합으로 표시하지 않습니다.
+
 ## 바뀐 부분
 
 - Windows 10 22H2 x64 운영용 패키지 레이아웃과 PowerShell 설치/관리 메뉴 추가.

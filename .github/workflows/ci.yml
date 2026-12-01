@@ -43,7 +43,7 @@ jobs:
         run: python3 tools/ci_linux/run.py prepare --ref HEAD --output "$EVIDENCE"
       - name: Build once without cache or download retries
         run: python3 tools/ci_linux/run.py build --output "$EVIDENCE"
-      - name: Verify PROD and PR4 runtime fingerprints
+      - name: Verify PROD and branch runtime fingerprints
         run: python3 tools/ci_linux/run.py verify --output "$EVIDENCE"
       - name: Run unchanged Python and JavaScript suites once
         timeout-minutes: 10

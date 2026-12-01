@@ -12,18 +12,18 @@ RUN printf 'Acquire::https::CaInfo "/opt/ci-inputs/bootstrap-ca.pem";\n' > /etc/
     && rm /etc/apt/apt.conf.d/99ci-ca \
     && apt-get clean
 
-COPY inputs.lock.json fingerprint.py sqlite3.c requirements-pr4.txt requirements-prod.txt /opt/ci-inputs/
+COPY inputs.lock.json fingerprint.py sqlite3.c requirements-test.txt requirements-prod.txt /opt/ci-inputs/
 COPY wheels/ /opt/ci-inputs/wheels/
 RUN chmod -R a+rX /opt/ci-inputs \
     && cd /opt/ci-inputs \
     && python3 -c 'import hashlib,json,pathlib; p=pathlib.Path("sqlite3.c").read_bytes(); e=json.load(open("inputs.lock.json"))["sqlite"]; assert hashlib.sha256(p).hexdigest()==e["sha256"]; assert hashlib.sha3_256(p).hexdigest()==e["sha3_256"]' \
     && mkdir -p /opt/maison-prod/sqlite-lib \
     && gcc -O2 -fPIC -shared -DSQLITE_ENABLE_COLUMN_METADATA -DSQLITE_ENABLE_FTS5 sqlite3.c -o /opt/maison-prod/sqlite-lib/libsqlite3.so.0 -lm -lpthread -ldl \
-    && python3 -m venv /opt/pr4/.venv \
+    && python3 -m venv /opt/test/.venv \
     && python3 -m venv /opt/maison-prod/.venv \
-    && /opt/pr4/.venv/bin/python -m pip install --disable-pip-version-check --no-index --find-links=/opt/ci-inputs/wheels --only-binary=:all: --require-hashes -r requirements-pr4.txt \
+    && /opt/test/.venv/bin/python -m pip install --disable-pip-version-check --no-index --find-links=/opt/ci-inputs/wheels --only-binary=:all: --require-hashes -r requirements-test.txt \
     && /opt/maison-prod/.venv/bin/python -m pip install --disable-pip-version-check --no-index --find-links=/opt/ci-inputs/wheels --only-binary=:all: --require-hashes -r requirements-prod.txt \
-    && /opt/pr4/.venv/bin/python -m pip check \
+    && /opt/test/.venv/bin/python -m pip check \
     && /opt/maison-prod/.venv/bin/python -m pip check
 
-ENV PATH=/opt/pr4/.venv/bin:$PATH LD_LIBRARY_PATH=/opt/maison-prod/sqlite-lib
+ENV PATH=/opt/test/.venv/bin:$PATH LD_LIBRARY_PATH=/opt/maison-prod/sqlite-lib

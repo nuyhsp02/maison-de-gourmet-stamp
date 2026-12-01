@@ -40,14 +40,14 @@ def inspect(mode, report):
     # The report needs the lock's digest, not a duplicate of all download records.
     observed.pop('input_lock', None)
     measure('input_lock_sha256', lambda: hashlib.sha256((BASE / 'inputs.lock.json').read_bytes()).hexdigest())
-    if not isinstance(lock, dict) or mode not in ('prod', 'pr4'):
+    if not isinstance(lock, dict) or mode not in ('prod', 'test'):
         report['checks']['valid_input'] = False
         return report
 
     try:
         expected = lock['expected_prod']
-        runtime_names = lock['prod_runtime' if mode == 'prod' else 'pr4_runtime']
-        test_names = lock['test_dependencies'] if mode == 'pr4' else []
+        runtime_names = lock['prod_runtime' if mode == 'prod' else 'test_runtime']
+        test_names = lock['test_dependencies'] if mode == 'test' else []
         wheel_versions = {canonical(w['name']): w['version'] for w in lock['wheels']}
         required_names = [canonical(name) for name in runtime_names + test_names]
         required = {name: wheel_versions[name] for name in required_names}
@@ -55,7 +55,7 @@ def inspect(mode, report):
             lock['schema'] == 1 and lock['platform'] == 'linux/amd64'
             and len(wheel_versions) == len(lock['wheels'])
             and len(required) == len(required_names)
-            and len(runtime_names) == (13 if mode == 'prod' else 10)
+            and len(runtime_names) == 13
             and len(test_names) == (0 if mode == 'prod' else 5)
             and all(wheel_versions[canonical(name)] == expected['packages'][name]
                     for name in runtime_names)

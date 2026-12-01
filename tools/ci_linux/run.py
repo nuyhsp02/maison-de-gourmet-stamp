@@ -1,4 +1,4 @@
-"""Inactive, local PR4 reproducibility runner. No CI policy or remote mutations."""
+"""Pinned Linux branch-runtime verification. No production or remote mutations."""
 import argparse
 import concurrent.futures
 from datetime import datetime, timezone
@@ -81,7 +81,7 @@ def prepare(out, ref):
     for name, expected in LOCK["source_locks"].items():
         data = subprocess.check_output(["git", "show", commit + ":" + name], cwd=REPO)
         if digest(data) != expected:
-            raise RuntimeError("PR4 dependency scope changed; do not replace its locks: " + name)
+            raise RuntimeError("Branch dependency scope changed; review its locked runtime: " + name)
     archive = subprocess.check_output(["git", "archive", "--format=tar", commit], cwd=REPO)
     (out / "source.tar").write_bytes(archive)
     record(out / "SOURCE.json", dict(commit=commit, source_tree=tree,
@@ -118,7 +118,7 @@ def prepare(out, ref):
         download(item["url"], context / "wheels" / item["file"], item["sha256"], item["size"])
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
         list(executor.map(wheel, LOCK["wheels"]))
-    for mode, names in (("pr4", LOCK["pr4_runtime"] + LOCK["test_dependencies"]),
+    for mode, names in (("test", LOCK["test_runtime"] + LOCK["test_dependencies"]),
                         ("prod", LOCK["prod_runtime"])):
         entries = [item for item in LOCK["wheels"] if item["name"] in names]
         (context / ("requirements-" + mode + ".txt")).write_text("\n".join(
@@ -147,7 +147,7 @@ def check_context(out):
 def build(out):
     check_context(out)
     builder = "maison-reproduce-" + uuid.uuid4().hex[:12]
-    tag = "maison-pr4-repro:" + builder.rsplit("-", 1)[1]
+    tag = "maison-linux-repro:" + builder.rsplit("-", 1)[1]
     record(out / "BUILD-ATTEMPT.json", dict(attempt=1, time_utc=now(), builder=builder,
                                           tag=tag, no_cache=True, pull=True, retries=0))
     created = False
@@ -200,13 +200,13 @@ def verify(out):
     check_context(out)
     name = "maison-fingerprint-" + uuid.uuid4().hex[:12]
     guest = "set -eu; /opt/maison-prod/.venv/bin/python -IB /opt/ci-inputs/fingerprint.py prod; " \
-            "/opt/pr4/.venv/bin/python -IB /opt/ci-inputs/fingerprint.py pr4"
+            "/opt/test/.venv/bin/python -IB /opt/ci-inputs/fingerprint.py test"
     with (out / "fingerprint.log").open("x") as log:
         result = subprocess.run(container(out, name) + [image(out), "sh", "-c", guest],
                                 stdout=log, stderr=subprocess.STDOUT)
     values = [json.loads(line) for line in (out / "fingerprint.log").read_text().splitlines()
               if line.startswith('{')]
-    passed = result.returncode == 0 and {v["mode"] for v in values} == {"pr4", "prod"} \
+    passed = result.returncode == 0 and {v["mode"] for v in values} == {"test", "prod"} \
         and all(all(v["checks"].values()) for v in values)
     record(out / "FINGERPRINTS.json", dict(passed=passed, results=values,
             exit_code=result.returncode, image_id=image(out)))
@@ -223,7 +223,7 @@ git init -q -b isolated-test-fixture
 git -c core.autocrlf=false add --force -- .
 test "$(git write-tree)" = "$EXPECTED_SOURCE_TREE"
 git -c user.name='Isolated test fixture' -c user.email='fixture@users.noreply.github.com' commit -q -m 'Temporary test fixture; source provenance recorded externally'
-python -IB /opt/ci-inputs/fingerprint.py pr4
+python -IB /opt/ci-inputs/fingerprint.py test
 python -m pip check
 python -B tools/check_sqlite_runtime.py --require-fixed
 node --version
@@ -260,7 +260,7 @@ def test(out):
     record(out / "REGRESSION-ATTEMPT.json", dict(attempt=1, started_utc=now(),
                                               source=source["commit"], timeout_seconds=600, retries=0))
     name = "maison-regression-" + uuid.uuid4().hex[:12]
-    args = container(out, name) + ["-i", "-e", "MAISON_HTTP_TESTS=1", "-e", "PYTHONUTF8=1",
+    args = container(out, name) + ["-i", "-e", "MAISON_HTTP_TESTS=1", "-e", "MAISON_HTTPS_TEST=1", "-e", "PYTHONUTF8=1",
             "-e", "PYTHONIOENCODING=utf-8", "-e", "EXPECTED_SOURCE_TREE=" + source["source_tree"],
             image(out), "sh", "-c", GUEST]
     timed_out = False
@@ -289,7 +289,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("stage", choices=("prepare", "build", "verify", "test"))
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--ref", default="HEAD", help="Committed PR4 source; prepare stage only")
+    parser.add_argument("--ref", default="HEAD", help="Committed branch source; prepare stage only")
     args = parser.parse_args()
     os.umask(0o077)
     out = args.output.resolve()
