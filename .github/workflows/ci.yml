@@ -21,6 +21,45 @@ env:
   MAISON_HTTP_TESTS: '1'
 
 jobs:
+  linux-operating:
+    name: Linux production runtime
+    if: github.event_name == 'push' && github.ref == 'refs/heads/fix/transaction-write-scope'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check host tools without installing or replacing them
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'EVIDENCE=%s/linux-runtime-%s-%s\n' "$RUNNER_TEMP" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
+          test "$(uname -m)" = x86_64
+          for tool in python3 git curl zstd docker; do command -v "$tool"; done
+          docker buildx version
+          docker info --format '{{.Architecture}}'
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Prepare pinned public inputs for the checked-out commit
+        run: python3 tools/ci_linux/run.py prepare --ref HEAD --output "$EVIDENCE"
+      - name: Build once without cache or download retries
+        run: python3 tools/ci_linux/run.py build --output "$EVIDENCE"
+      - name: Verify PROD and PR4 runtime fingerprints
+        run: python3 tools/ci_linux/run.py verify --output "$EVIDENCE"
+      - name: Run unchanged Python and JavaScript suites once
+        timeout-minutes: 10
+        run: python3 tools/ci_linux/run.py test --output "$EVIDENCE"
+      - name: Retain runtime and regression evidence on success or failure
+        if: always() && env.EVIDENCE != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: linux-runtime-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ env.EVIDENCE }}/*.log
+            ${{ env.EVIDENCE }}/*.json
+          if-no-files-found: warn
+          retention-days: 30
+
   python:
     name: Python (${{ matrix.os }}, ${{ matrix.python }})
     runs-on: ${{ matrix.os }}
