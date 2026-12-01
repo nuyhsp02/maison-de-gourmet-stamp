@@ -93,3 +93,36 @@
 진단 플러그인은 운영 프로세스가 import하지 않습니다. `python tests/b_admission_probe.py --output <임시경로>/b-admission-results.json`이 기존 전체 suite를 실행하고 실패 시 기존 exit code를 유지합니다. 진단 없는 명령은 `python -m pytest -q app/tests tests`입니다. 이 명령 안내는 이번 실행 상한을 넘어 추가 Windows 반복을 이미 수행했다는 뜻이 아닙니다.
 
 새 코드 검토 지점은 `Probe.acquire/release/summary`(native lock 의미와 지연/추월 수 계산), `observe_connection`(SQL/값을 출력하지 않는 구간 관찰), `Plugin.pytest_runtest_call`(원본 유지 및 종료 후 감사)입니다. AI가 구현한 진단 코드이며 사용자는 원본 함수가 유지됐는지와 관측/가설의 차이를 직접 검토해야 합니다. 두 성공 기록을 실패 해결 경험이나 실제 카페 운영 성과로 적지 않습니다.
+
+## 2026-12-01 후속 결정: Linux 운영 기준 조건부 병합
+
+사용자는 현재 상업 운영 대상이 **AWS Linux**이며 Windows 10은 초기 TEST 환경이라고 확정했습니다. Windows 현장 인수는 완료되지 않았습니다. 기존 `PR4-MERGE-JUDGMENT-20261201` 검토에 따라 PR #4는 **B. 조건부 병합 가능**으로 판단합니다. 위의 실패 기록과 당시 보류 결론은 이력으로 보존하며, 이번 판단은 Windows 실패 해결이나 Windows 현장 운영 승인을 뜻하지 않습니다. 실제 병합은 최종 필수 CI 확인과 별도 사용자 승인을 거칩니다.
+
+### 남아 있는 위험과 검토 범위
+
+- 과거 Windows 동시 부하 시험에서는 15초 admission timeout에 따른 `503 storage_unavailable`이 발생했습니다. 원인은 확정되지 않았고 해당 실패 실행의 마지막 건수·무결성 검사는 완료되지 않았습니다. SQLite 오류 로그가 없었다는 사실을 그 실행의 무결성 검증 완료로 해석하지 않습니다. [기존 실패 기록](DEV-008-python315-runtime.md)
+- 잠금 로직은 Linux와 Windows에 공통입니다. Linux에서도 과부하나 디스크 지연에 따른 일시적 503 가능성이 남습니다. 이번 코드 검토에서는 트랜잭션·롤백·중복 적립 방지·보상 및 감사 기록의 원자성을 깨뜨리는 공통 결함을 발견하지 못했습니다. 이는 모든 장애 가능성이나 과거 실패 원인을 해소했다는 보증이 아닙니다.
+- 기존 Linux PROD 운영·자동 백업·격리 복원 증거를 Linux 기준 조건부 병합 판단에 사용합니다. 복원 증거는 승인된 매장 테스트 데이터와 해당 백업 시점에 한정되며 장기 무장애나 모든 고객 데이터의 복구를 입증하지 않습니다. [후속 운영 소스 인수 기록의 고정 버전](https://github.com/nuyhsp02/maison-de-gourmet-stamp/blob/b4859aaa556859a000997563eb02f7483583adfd/docs/devlog/DEV-024-production-source-handoff.md)
+
+### 유지할 조건과 운영 원칙
+
+- 기존 **15초 제한, BEGIN부터 COMMIT/rollback까지의 트랜잭션 경계, SQLite 내구성, 원본 400명·동시 30 부하 테스트와 성공 조건**을 그대로 유지합니다. SQLite WAL-reset 수정 엔진 요구도 별개로 유지합니다.
+- 503 또는 응답 유실 시 처리 상태를 재확인하고 필요한 경우 안전하게 수동 재시도합니다. admission timeout 자체는 업무 쓰기 시작 전 거절되지만, 모든 503·통신 실패가 미반영을 뜻하는 것은 아닙니다. 자동 POST 재전송이나 제한·내구성 완화로 대체하지 않습니다.
+- Windows 현장 인수 미완료를 현재 Linux 기준 소스 병합의 무조건적인 차단 사유로 삼지 않습니다. Windows를 실제 운영 대상으로 다시 채택할 때는 해당 환경의 인수를 별도로 판단합니다. 실제 Linux에서 반복적인 admission timeout이나 무결성 이상이 확인되면 그 증거에 따라 재검토합니다.
+
+이번 결정은 **기존 검토와 기존 실행 증거**에 근거합니다. 새로운 성능 시험이나 복원 시험을 실행한 기록이 아닙니다. 문서 push 이후 자동으로 수행되는 최종 CI 결과는 PR #4에 별도로 기록하며, 그 성공도 과거 간헐 실패 해결의 근거로 사용하지 않습니다. 실행 코드·테스트 조건·운영 설정은 이번 결정 기록에서 변경하지 않습니다.
+
+
+## 2026-12-01 Linux GitHub Runner 한정 실검증 — B안 미적용
+
+사용자는 기존 PR #4 브랜치에서 Linux Runner 재현 후보만 선별 commit·일반 push하여 확인하도록 승인했다. 실제 CI에는 `linux-operating` / `Linux production runtime` 하나만 추가하며 `fix/transaction-write-scope`의 push에서만 실행한다. PR 이벤트에서는 중복 빌드를 막는다. 기존 6개 Python 환경·Windows 수정 SQLite 검사·Frontend·PowerShell·공개 소스 감사와 `Required checks`의 이름·집계 대상은 그대로다. B안 필수/호환성 정책 전환·보호 규칙 변경·PR 병합은 포함하지 않는다.
+
+근거는 공개 고정 입력의 후속 로컬 빌드 1회 성공이다. 2026-12-01 09:33 KST 이전 실패 4개 패키지 공급과 공식 크기·SHA-256·목록 서명을 확인했고, 09:35:47–09:38:48 KST 무캐시 빌드가 성공했다. Python·`_sqlite3`·SQLite 바이너리 3개와 SQLite source ID·39옵션·의존성이 저장된 PROD 지문과 일치했으며, PR4 Python 120/120·JavaScript 41/41·원본 400명/동시30 부하 21.972초를 1회 통과했다. 이 수치는 GitHub Runner 실행 결과가 아니다. 앞선 Ubuntu 공급 HTTP503 실패와 Windows admission503 기록을 소급하여 성공으로 바꾸지 않는다.
+
+[고정 실행 절차](../../tools/ci_linux/README.md)는 Ubuntu·BuildKit digest, snapshot, 패키지 버전과 공개 입력 해시를 저장소에 포함한다. APT 두 호출은 검증된 recipe의 재시도0을 사용하고, `prepare → build → verify → test` 순서로 진행한다. source lock·빌드·지문 검사가 실패하면 회귀를 실행하지 않는다. 원본400명/동시30 및 admission15초, 전체회귀600초를 유지한다. Linux job의30분은 공개 입력 준비와 빌드를 포함한 유한 상한이며 기존 Python job10분 제한은 그대로다.
+
+PR4런타임10개+시험5개와 PROD비교13개는 분리한다. 운영 DB·비밀값·서버 파일은 입력으로 사용하지 않고 공개 패키지만 사용한다. 로그·JSON만 artifact로 보존하고 DB·source tar·wheel은 제외한다. PR5의13개 의존성은 이 PR4 전용 source lock과 다르므로 후속 동기화 때 별도 연결·검증이 필요하며 임의 덮어쓰지 않는다.
+
+실제 결과는 새 커밋의 push·PR Actions와 Linux 지문/회귀 artifact를 각각 확인해야 한다. 후보 실패 시 원본 로그를 보존하고 성공할 때까지 재실행하지 않는다. 기존 Windows 간헐 실패가 나타나면 과거의15초 admission503과 비교하고, 공통 무결성·트랜잭션·인증 결함은 별도로 병합을 보류한다. 바이너리 지문 일치도 Runner와 PROD의 CPU·디스크·스케줄링 성능 동일성이나 Windows 간헐503 해결을 뜻하지 않는다.
+
+Push 전 actionlint 1.7.12에서 후보의 job env에 둔 runner.temp 참조가 허용되지 않는다는 오류를 확인했다. run 단계에서 RUNNER_TEMP로 경로를 만들고 GITHUB_ENV에 전달하도록 후보만 수정했으며, 경로 미설정 시 artifact 업로드를 막았다. 최초 lint 실패를 보존하고 수정된 workflow를 다시 검사한다. 이는 앱 부하 실패나 실제 Runner 실행 결과가 아니다.
