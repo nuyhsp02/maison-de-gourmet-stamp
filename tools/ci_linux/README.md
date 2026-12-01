@@ -1,6 +1,6 @@
-# Linux 운영 런타임 검증 준비
+# Linux 운영 런타임 검증
 
-이 디렉터리는 기존 [CI](../../.github/workflows/ci.yml)에 추가한 **Linux Runner 재현 검증 후보**의 공개 입력과 실행 도구다. `fix/transaction-write-scope` 브랜치 push에서만 후보를 실행하며 PR 이벤트에서는 중복 빌드하지 않는다. 기존 `Required checks`와 Python 6개 환경은 그대로이고 B안 정책은 미적용이다. 로컬 성공과 실제 GitHub Runner 결과는 구분하며, 후보의 존재를 검증 성공이나 병합 승인으로 해석하지 않는다.
+이 디렉터리는 [CI](../../.github/workflows/ci.yml)의 Linux 운영 대표 검사를 위한 공개 고정 입력과 실행 도구다. B안 승인에 따라 Linux·Windows Python 3.15.2·Frontend·PowerShell·공개 소스 감사를 `Required checks`에 연결한다. 기존 나머지 Python 5개 환경은 별도 호환성 검사로 전체 시험을 계속 실행하며 실패를 숨기지 않는다. 실제 실행 결과와 정책 적용 기록은 아래의 후속 기록에서 구분한다.
 
 목적은 PR #4의 전체 Python 회귀를 실제 Linux 운영 런타임에 대응하는 환경에서 검사할 수 있도록 만드는 것이다. 운영 DB, 고객 자료, QR, 계정, 운영 설정 및 비공개 배포 패키지는 입력으로 사용하지 않는다. PROD의 모든 호스트 조건이나 Windows의 간헐 부하 실패를 재현·해결한다고 주장하지 않는다.
 
@@ -53,7 +53,7 @@ python3 tools/ci_linux/run.py test --output /absolute/new/linux-ci-evidence
 
 어느 단계든 실패하면 다음 단계로 진행하지 않는다. 실패 로그를 보존하고 원인을 보고한다. 성공할 때까지 자동 재실행하거나 timeout을 늘리는 절차는 없다. 이미지 빌드에 필요한 시간과 기존 회귀의 600초 제한은 구분한다.
 
-## 비활성 GitHub 연결 예시
+## 초기 비활성 GitHub 연결 예시 — 당시 준비 기록
 
 2026-12-01 후속 로컬 검증에서 공개 고정 입력의 새 빌드·PROD 지문·PR #4 전체 회귀가 통과했다. **GitHub-hosted Runner 재현과 B안 필수 검사 변경은 아직 미실행·미적용**이다. 이 예시는 기존 CI에 추가할 job의 준비안이며, 파일 준비만으로 활성 워크플로나 보호 규칙이 바뀌지 않는다.
 
@@ -182,3 +182,19 @@ APT 자체의 전송 재요청은 원본 로그에 보존했다. 새 빌드를 �
 커밋에는 실행에 필요한 Dockerfile·run.py·fingerprint.py·inputs.lock.json과 이 설명, CI 후보 및 DEV-009의 이번 근거만 포함한다. 다른 로컬 문서 현행화와 PR #5 변경은 별도로 보존한다. 실제 Runner 결과는 해당 커밋의 Actions 로그·런타임 artifact 및 실행 보고서로 확인한다. 기록된 이전 로컬 120/120·41/41 수치를 새 Runner 결과로 대신하지 않는다.
 
 Push 전 actionlint 1.7.12가 job 수준의 `runner.temp` 참조 위치를 거부했다. 경로 설정을 run 단계의 `RUNNER_TEMP`와 `GITHUB_ENV`로 옮겼고, 증거 경로가 설정된 경우에만 업로드하도록 제한했다. 이는 준비안의 구문 오류 수정이며 빌드·회귀 또는 운영 설정 변경이 아니다. 최초 lint 실패도 검증 기록에 보존한다.
+
+## 2026-12-01 B안 필수 검사 정책 적용
+
+직전 커밋 `20d0a7c23372bd60dde967a31e30bbb9bf1a34a5`의 [push 실행](https://github.com/nuyhsp02/maison-de-gourmet-stamp/actions/runs/46549816680)에서 무캐시 Linux 빌드 1회, PROD/PR4 지문 각각 19/19, Python 120/120, JavaScript 41/41, 원본 400명·동시30 부하를 통과했다. [PR 실행](https://github.com/nuyhsp02/maison-de-gourmet-stamp/actions/runs/46549824361)에서는 당시 승인 범위에 따라 Linux만 생략됐으며 기존 검사는 모두 성공했다. 이 과거 성공으로 이번 PR 필수 Linux 실행을 대신하지 않는다.
+
+이번 사용자 승인은 B안의 필수/호환성 분리 적용·선별 commit·일반 push·실제 CI 확인까지다. 기존 비활성 B안 초안의 job 분리와 엄격한 집계를 재사용하며, Linux 본문은 actionlint 오류를 이미 수정하고 Runner에서 검증한 현재 구현을 유지한다.
+
+- 필수: `linux-operating`, `windows-supported`(Windows Python 3.15.2와 수정 SQLite 검사), `frontend`, `powershell`, `public-source`.
+- 호환성: Ubuntu Python 3.12·3.13·3.15.2, Windows Python 3.12·3.13. 원래 lock·전체 시험·제한시간을 유지하고 `fail-fast: false`로 다른 조합의 결과도 보존한다. `continue-on-error`는 사용하지 않는다.
+- 집계: 이름은 기존 `Required checks` 하나다. `if: always()`와 필수 5개 `needs`를 사용하고, 정확한 결과 집합 및 모든 값이 `success`인지 확인한다. 실패·취소·생략·누락·잘못된 결과는 성공 처리하지 않는다. 호환성 실패 시 전체 workflow는 실패로 남으며 필수 집계 성공을 전체 CI 성공이라고 표현하지 않는다.
+- 이벤트: Linux의 기존 push-only 조건을 제거한다. 기존 push·PR·수동 실행 트리거를 유지하여 PR에서는 checkout한 실제 merge SHA로 빌드·지문·전체 회귀를 수행한다. 한 번의 push가 Push와 PR 실행을 만들면 Linux도 각각 1회 실행된다. 중복을 피하기 위한 Required checks 생략이나 이전 push 결과 재사용은 하지 않는다. 두 실행은 자동 재시도가 아니다.
+- 보존: 기존 Windows의 push 전용 `[b-probe]`·`[field-tool]` 옵트인 경로, 15초 admission, 600초 회귀, 400명·동시30 원본 시험, 트랜잭션·내구성·무결성 검사를 변경하지 않는다.
+
+main 보호 규칙의 `Required checks` 이름과 GitHub Actions 앱 연결은 유지하며 보호 규칙 자체를 수정하지 않는다. PR #5의 head/base 설정·코드·13개 의존성도 이번에 동기화하지 않는다. PR #5에 이 CI를 연결하기 전에는 해당 lock과 소스에 맞는 별도 검증이 필요하다.
+
+이번 커밋의 결과는 해당 SHA의 Push·PR Actions와 artifact에서 각각 확인한다. 이 기록은 실행 전 적용 범위이며 아직 그 실행의 성공을 선언하지 않는다. 공급·빌드·지문·필수 시험 실패 시 로그를 보존하고 성공할 때까지 재실행하지 않는다. 호환성 실패에서 공통 데이터 무결성·인증·트랜잭션 결함이 의심되면 필수 집계 결과와 관계없이 병합을 보류한다. 과거 Windows 간헐 503 원인은 계속 미해결이며 이 정책은 Windows 현장 운영 승인이나 PR 병합 승인이 아니다.
