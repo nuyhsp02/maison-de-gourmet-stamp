@@ -21,15 +21,53 @@ env:
   MAISON_HTTP_TESTS: '1'
 
 jobs:
-  python:
-    name: Python (${{ matrix.os }}, ${{ matrix.python }})
+  linux-operating:
+    name: Linux production runtime
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check host tools without installing or replacing them
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'EVIDENCE=%s/linux-runtime-%s-%s\n' "$RUNNER_TEMP" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
+          test "$(uname -m)" = x86_64
+          for tool in python3 git curl zstd docker; do command -v "$tool"; done
+          docker buildx version
+          docker info --format '{{.Architecture}}'
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Prepare pinned public inputs for the checked-out commit
+        run: python3 tools/ci_linux/run.py prepare --ref HEAD --output "$EVIDENCE"
+      - name: Build once without cache or download retries
+        run: python3 tools/ci_linux/run.py build --output "$EVIDENCE"
+      - name: Verify PROD and PR4 runtime fingerprints
+        run: python3 tools/ci_linux/run.py verify --output "$EVIDENCE"
+      - name: Run unchanged Python and JavaScript suites once
+        timeout-minutes: 10
+        run: python3 tools/ci_linux/run.py test --output "$EVIDENCE"
+      - name: Retain runtime and regression evidence on success or failure
+        if: always() && env.EVIDENCE != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: linux-runtime-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ env.EVIDENCE }}/*.log
+            ${{ env.EVIDENCE }}/*.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  windows-supported:
+    name: Required Windows (${{ matrix.python }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
-        python: ['3.12', '3.13']
+        os: [windows-latest]
+        python: ['3.15.2']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,9 +79,76 @@ jobs:
           cache-dependency-path: |
             requirements-test.lock
             requirements-windows.lock
-      - run: python -m pip install --disable-pip-version-check -r requirements-test.lock
+      - run: 'python -m pip install --disable-pip-version-check --only-binary=:all: -r requirements-test.lock'
+      - name: Actual SQLite for compatibility evidence
+        run: python tools/check_sqlite_runtime.py
+      - name: Fixed SQLite required for Windows operating target
+        if: matrix.os == 'windows-latest' && matrix.python == '3.15.2'
+        run: python tools/check_sqlite_runtime.py --require-fixed
       - run: python -m pip check
-      - run: python -m pytest -q app/tests tests
+      - name: Unchanged full suite (bounded diagnostic opt-in only on push)
+        if: ${{ !(matrix.os == 'windows-latest' && matrix.python == '3.15.2' && github.event_name == 'push' && contains(github.event.head_commit.message, '[b-probe]')) }}
+        run: python -m pytest -q app/tests tests
+      - name: B diagnosis, same full suite and original raw load
+        if: matrix.os == 'windows-latest' && matrix.python == '3.15.2' && github.event_name == 'push' && contains(github.event.head_commit.message, '[b-probe]')
+        run: python tests/b_admission_probe.py --output b-admission-results.json
+      - name: Retain only anonymous diagnostic aggregates
+        if: always() && matrix.os == 'windows-latest' && matrix.python == '3.15.2' && github.event_name == 'push' && contains(github.event.head_commit.message, '[b-probe]')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: b-admission-${{ github.run_id }}
+          path: b-admission-results.json
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: One field-tool check on official Windows candidate runtime
+        if: matrix.os == 'windows-latest' && matrix.python == '3.15.2' && github.event_name == 'push' && contains(github.event.head_commit.message, '[field-tool]')
+        run: python tools/field_http.py run --out "${{ runner.temp }}/maison-field-${{ github.run_id }}"
+      - name: Field-tool anonymous report only, no database or tokens
+        if: always() && matrix.os == 'windows-latest' && matrix.python == '3.15.2' && github.event_name == 'push' && contains(github.event.head_commit.message, '[field-tool]')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: field-tool-${{ github.run_id }}
+          path: ${{ runner.temp }}/maison-field-${{ github.run_id }}/field-tool-report.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  compatibility:
+    name: Compatibility (${{ matrix.os }}, ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - os: ubuntu-latest
+          python: '3.12'
+        - os: ubuntu-latest
+          python: '3.13'
+        - os: ubuntu-latest
+          python: '3.15.2'
+        - os: windows-latest
+          python: '3.12'
+        - os: windows-latest
+          python: '3.13'
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      with:
+        python-version: ${{ matrix.python }}
+        cache: pip
+        cache-dependency-path: |
+          requirements-test.lock
+          requirements-windows.lock
+    - run: 'python -m pip install --disable-pip-version-check --only-binary=:all: -r requirements-test.lock'
+    - name: Actual SQLite for compatibility evidence
+      run: python tools/check_sqlite_runtime.py
+    - run: python -m pip check
+    - name: Unchanged full suite (bounded diagnostic opt-in only on push)
+      if: ${{ !(matrix.os == 'windows-latest' && matrix.python == '3.15.2' && github.event_name == 'push' && contains(github.event.head_commit.message, '[b-probe]')) }}
+      run: python -m pytest -q app/tests tests
 
   frontend:
     name: Frontend
@@ -93,19 +198,31 @@ jobs:
   required:
     name: Required checks
     if: always()
-    needs: [python, frontend, powershell, public-source]
+    needs:
+    - linux-operating
+    - windows-supported
+    - frontend
+    - powershell
+    - public-source
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: Require every test group to succeed
-        env:
-          NEEDS_JSON: ${{ toJSON(needs) }}
-        run: |
-          python - <<'PY'
-          import json, os
-          results = json.loads(os.environ['NEEDS_JSON'])
-          failed = [name for name, job in results.items() if job['result'] != 'success']
-          if failed:
-              raise SystemExit('Required jobs did not succeed: ' + ', '.join(failed))
-          print('All required checks passed.')
-          PY
+    - name: Require all declared mandatory jobs to succeed
+      env:
+        NEEDS_JSON: ${{ toJSON(needs) }}
+      run: |
+        python - <<'PY'
+        import json, os
+        expected = {"linux-operating", "windows-supported", "frontend", "powershell", "public-source"}
+        try:
+            results = json.loads(os.environ["NEEDS_JSON"])
+        except (KeyError, TypeError, ValueError):
+            raise SystemExit("Required job results are missing or invalid")
+        if not isinstance(results, dict) or set(results) != expected:
+            raise SystemExit("Required job result set does not match the declared policy")
+        failed = [name for name in sorted(expected)
+                  if not isinstance(results[name], dict) or results[name].get("result") != "success"]
+        if failed:
+            raise SystemExit("Required jobs did not succeed: " + ", ".join(failed))
+        print("Required operating checks passed; inspect compatibility results separately.")
+        PY
