@@ -2,7 +2,7 @@
 
 이 디렉터리는 [CI](../../.github/workflows/ci.yml)의 Linux 운영 대표 검사를 위한 공개 고정 입력과 실행 도구다. B안 승인에 따라 Linux·Windows Python 3.15.2·Frontend·PowerShell·공개 소스 감사를 `Required checks`에 연결한다. 기존 나머지 Python 5개 환경은 별도 호환성 검사로 전체 시험을 계속 실행하며 실패를 숨기지 않는다. 실제 실행 결과와 정책 적용 기록은 아래의 후속 기록에서 구분한다.
 
-목적은 PR #4의 전체 Python 회귀를 실제 Linux 운영 런타임에 대응하는 환경에서 검사할 수 있도록 만드는 것이다. 운영 DB, 고객 자료, QR, 계정, 운영 설정 및 비공개 배포 패키지는 입력으로 사용하지 않는다. PROD의 모든 호스트 조건이나 Windows의 간헐 부하 실패를 재현·해결한다고 주장하지 않는다.
+현재 목적은 PR #5의 전체 Python 회귀를 실제 Linux 운영 런타임에 대응하는 환경에서 검사하는 것이다. PR #4의 10개 의존성 검증은 당시 커밋과 아래 이력에 보존한다. 운영 DB, 고객 자료, QR, 계정, 운영 설정 및 비공개 배포 패키지는 입력으로 사용하지 않는다. PROD의 모든 호스트 조건이나 Windows의 간헐 부하 실패를 재현·해결한다고 주장하지 않는다.
 
 기존 CI의 `ubuntu-latest`와 `setup-python`의 버전 선택만으로는 Ubuntu 배포판 Python 빌드나 실제 로드되는 SQLite까지 고정되지 않는다. 따라서 그 기존 검사를 운영 대표 검사라고 이름만 바꾸지 않고, 확인된 운영 지문과 공개 공급 입력을 함께 고정한다. 기존 Ubuntu·Windows 호환성 시험은 보존한다.
 
@@ -14,7 +14,7 @@
 | --- | --- |
 | CPU·기반 이미지 | `linux/amd64`, Ubuntu 이미지와 amd64 manifest digest |
 | 빌더 | BuildKit 이미지 digest, 실행마다 새 `docker-container` 빌더 |
-| Ubuntu 패키지 | `20261118T120000Z` snapshot, 기존 빌드의 apt 패키지 112개 버전 |
+| Ubuntu 패키지 | `20261118T120000Z` snapshot, 기존 112개 버전 유지 + HTTPS 시험용 3개 고정 버전 |
 | Python | `3.12.3-1ubuntu0.17`, 전체 빌드 문자열·설정·실행 파일 해시 |
 | SQLite | 공식 3.51.3 소스의 SHA-256·SHA3-256, source ID·compile options·실제 로드한 공유 라이브러리와 해시 |
 | Python 패키지 | 공개 wheel의 URL·버전·크기·SHA-256, 기존 저장소 lock 파일 해시 |
@@ -24,10 +24,10 @@ Ubuntu snapshot은 [공식 서비스의 고정 시점 기능](https://snapshot.u
 
 가상환경의 역할은 구분한다.
 
-- **PR #4 검사 환경:** 기존 `requirements-windows.lock`의 런타임 10개와 `requirements-test.lock`의 테스트 패키지 5개를 사용해 PR #4의 전체 회귀를 실행한다. PROD 패키지를 추가해 기존 PR의 의존성을 임의로 바꾸지 않는다.
-- **PROD 비교 환경:** 런타임 13개를 별도 가상환경에 설치해 지문만 비교한다. 이 환경에서 운영 앱을 기동하거나 운영 자료를 열지 않는다. 이 지문 비교는 PR #5/PROD 전체 회귀를 실행했다는 뜻이 아니다.
+- **브랜치 검사 환경 (`test`):** 현재 `requirements-windows.lock`의 Linux/Python 3.12 조건에 해당하는 런타임 13개와 `requirements-test.lock`의 테스트 패키지 5개를 `/opt/test/.venv`에 설치한다. PR #5 원래 lock을 그대로 사용하며, Windows Python 3.15용 cffi 2.1.1 조건을 Linux cffi 2.0.0으로 덮어쓰지 않는다.
+- **PROD 비교 환경:** 런타임 13개를 별도 가상환경에 설치해 지문만 비교한다. 이 환경에서 운영 앱을 기동하거나 운영 자료를 열지 않는다. PROD 비교 가상환경 자체에서는 앱 회귀를 실행하지 않는다. 전체 회귀는 별도의 브랜치 검사 환경에서 수행한다.
 
-현재 실행 도구는 PR #4 lock 해시만 허용한다. PR #5에 이 절차를 적용할 때는 그 브랜치의 13개 런타임과 시험 lock을 별도로 연결해야 하며, PR #4의 기존 lock을 덮어쓰지 않는다. Ubuntu에 고정된 Node 18.19.1로 실행하는 로컬 JavaScript 검사도 기존 Frontend CI의 Node 24 검사를 대체하지 않는다.
+현재 실행 도구는 검토한 PR #5 lock 해시만 허용한다. 향후 의존성 변경 시 source lock과 공개 wheel·지문 조건을 함께 검토해야 하며, 잠금 파일을 다른 브랜치의 값으로 덮어써 통과시키지 않는다. Ubuntu에 고정된 Node 18.19.1로 실행하는 로컬 JavaScript 검사도 기존 Frontend CI의 Node 24 검사를 대체하지 않는다.
 
 Python·SQLite·패키지 지문이 일치해도 호스트 커널, 저장장치의 지연, 가상화, CPU 여유 및 실제 동시 요청량이 같다는 증거는 아니다. Linux에서도 공통 쓰기 잠금의 15초 대기가 초과되어 일시적 503이 발생할 가능성은 남는다.
 
@@ -198,3 +198,18 @@ Push 전 actionlint 1.7.12가 job 수준의 `runner.temp` 참조 위치를 거�
 main 보호 규칙의 `Required checks` 이름과 GitHub Actions 앱 연결은 유지하며 보호 규칙 자체를 수정하지 않는다. PR #5의 head/base 설정·코드·13개 의존성도 이번에 동기화하지 않는다. PR #5에 이 CI를 연결하기 전에는 해당 lock과 소스에 맞는 별도 검증이 필요하다.
 
 이번 커밋의 결과는 해당 SHA의 Push·PR Actions와 artifact에서 각각 확인한다. 이 기록은 실행 전 적용 범위이며 아직 그 실행의 성공을 선언하지 않는다. 공급·빌드·지문·필수 시험 실패 시 로그를 보존하고 성공할 때까지 재실행하지 않는다. 호환성 실패에서 공통 데이터 무결성·인증·트랜잭션 결함이 의심되면 필수 집계 결과와 관계없이 병합을 보류한다. 과거 Windows 간헐 503 원인은 계속 미해결이며 이 정책은 Windows 현장 운영 승인이나 PR 병합 승인이 아니다.
+
+## 2026-12-01 PR #5 의존성·HTTPS 검증 연결
+
+PR #4 병합 후 PR #5를 최신 main과 동기화하면서 B안 필수 집계 및 호환성 5개 환경을 유지한다. 과거 PR #4의 10개 런타임 환경을 그대로 최신 앱 검사에 사용하면 연락처 암호화 의존성이 빠지므로, 현재 브랜치 lock에 이미 존재하는 PyNaCl·cffi·pycparser를 포함한 13개 런타임과 시험 5개를 별도 `test` 가상환경에 연결했다. 기존 공개 입력에 이 13개 wheel이 모두 있어 새 wheel이나 버전 대체는 필요하지 않았다.
+
+- `requirements-windows.lock`의 검토된 SHA-256은 `2bbeeabe8222ffb274d997d0bad5481da6c37d260861e51c34f678ce00d4419c`다. `requirements-test.lock` 및 원본 테스트 조건은 유지한다.
+- Python 3.12.3·SQLite 3.51.3·source ID·39개 컴파일 옵션·핵심 바이너리 3개 지문, Ubuntu/BuildKit digest·snapshot·기존 APT 112개 버전·PROD 13개 기대값은 변경하지 않는다.
+- 테스트 환경의 역할 이름은 `pr4`에서 `test`로 바꿨다. 과거 PR4 모드를 잘못 재사용하면 실패하도록 하며, source lock 불일치도 다운로드 전에 거부한다. PROD 비교 환경은 계속 별도다.
+- HTTPS 통합시험에 필요한 `htpasswd`를 확보하기 위해 같은 snapshot에서 `apache2-utils=2.4.58-1ubuntu8.19`, `libapr1t64=1.7.2-3.1ubuntu0.1`, `libaprutil1t64=1.6.3-1.1ubuntu7.1` 세 패키지만 추가 고정했다. 기존 112개 버전 변경 없이 총 115개를 확인한다. 기존 이미지의 서명 검증된 공식 목록과 InRelease 서명을 확인했으며 의존성 시뮬레이션은 업그레이드 0·신규 3·삭제 0이었다.
+- 해당 공식 파일 세 개를 각각 한 번 다운로드해 HTTP 200 및 공식 크기·SHA-256을 확인했다. 순서대로 100756/107650/92674바이트이며 SHA-256은 `c924933d3667e10a413f4f1403f50acadbed068aa3e3abd481b0911f74413558`, `3c719ecc010f5ad3aadb19dc192fc24eb4e0f2293ace527e9a8532810df14a92`, `f39c3cd8a87076d3bd586c192a25ed98c9c5b5ce80d37f92ce66021722995aba`다. Docker 빌드는 기존 APT 공식 서명·패키지 무결성 검증을 그대로 사용한다.
+- 필수 Linux 회귀에는 `MAISON_HTTP_TESTS=1`과 `MAISON_HTTPS_TEST=1`을 전달한다. HTTPS 실행 도구가 없으면 시험을 생략하여 통과하지 않고 기존 시험이 실패한다. 기존 Ubuntu 3.13의 HTTPS 설치/검사 및 Frontend 관리자 시험도 CI에서 보존한다.
+
+컨테이너는 네트워크 차단·읽기 전용 root·비특권 UID·임시 합성 자료만 사용한다. 실제 운영 DB·키·QR·설정은 입력에 포함하지 않는다. 기존 Git 소스 재구성·tree 지문 검증, 원본 400명·동시30·15초 admission·600초 전체 회귀 조건을 유지한다. 이번 변경은 검증 입력 연결이며 아직 이 변경의 전체 빌드·지문·회귀·GitHub 결과를 성공으로 선언하지 않는다. 각 결과는 해당 소스와 실제 실행 증거로 구분한다.
+
+후속 로컬 실행은 `967a57e105c37f8683b9a179ac0a853db2782338`의 커밋 소스로 한 번 수행했다. 캐시 없는 고정 빌드와 임시 빌더 정리가 성공했고, PROD·브랜치 지문은 각각 19/19였다. Python 전체 571/571(484.19초, 기존 568개와 입력 보호 시험 3개), JavaScript 141/141이 실패·생략 없이 통과했다. 원본 400명·동시 30 부하 시험은 28.048초에 성공했으며 15초 admission·600초 전체 제한은 그대로다. HTTPS 통합시험을 명시적으로 켰고 실제 운영 자료는 사용하지 않았다. 이 결과는 로컬 격리 실행이며, 최종 커밋의 Push·PR Actions 성공을 대신하지 않는다. GitHub 실행은 PR #5의 해당 HEAD 검사와 artifact에서 별도로 확인한다.
